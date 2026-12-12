@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Frost Palette (Fallback para Android 8-11 cuando no hay Material You dinámico) -->
+    <color name="frost_primary">#0B6E8C</color>
+    <color name="frost_on_primary">#FFFFFF</color>
+    <color name="frost_primary_container">#C8EEFA</color>
+    <color name="frost_on_primary_container">#002633</color>
+
+    <color name="frost_secondary">#486270</color>
+    <color name="frost_on_secondary">#FFFFFF</color>
+    <color name="frost_secondary_container">#CBE7F7</color>
+    <color name="frost_on_secondary_container">#031E2B</color>
+
+    <color name="frost_tertiary">#525E7D</color>
+    <color name="frost_error">#BA1A1A</color>
+    <color name="frost_on_error">#FFFFFF</color>
+
+    <color name="frost_surface">#F4F9FC</color>
+    <color name="frost_surface_variant">#DCE6EC</color>
+    <color name="frost_on_surface">#161D21</color>
+    <color name="frost_on_surface_variant">#404B52</color>
+
+    <!-- Translucent Frost Scrims -->
+    <color name="frost_scrim_light">#CCEFF6FA</color>
+    <color name="frost_scrim_dark">#CC0E1821</color>
+    <color name="frost_card_light">#D9FFFFFF</color>
+    <color name="frost_card_dark">#D417232E</color>
+    <color name="frost_chip_light">#B3E2F1F8</color>
+    <color name="frost_chip_dark">#B3223240</color>
+    <color name="frost_suspended_tint">#8878909C</color>
+</resources>

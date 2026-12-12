@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "frost_dark_default",
+  "name": "Frost Oscuro",
+  "version": "1.0.0",
+  "mode": "dark",
+  "colors": {
+    "accent": "wallpaper",
+    "surface": "wallpaper",
+    "text": "wallpaper",
+    "scrim": "wallpaper"
+  },
+  "transparency": {
+    "dock": 0.18,
+    "drawer": 0.24,
+    "settings": 0.15,
+    "folders": 0.20
+  },
+  "blur": {
+    "enabled": true,
+    "maxRadiusPx": 56
+  },
+  "shapes": {
+    "iconCornerRadiusDp": 14.0,
+    "folderCornerRadiusDp": 24.0,
+    "dockCornerRadiusDp": 26.0
+  },
+  "typography": {
+    "fontFile": null,
+    "textScale": 1.0
+  },
+  "animations": {
+    "profile": "balanced",
+    "drawerDurationMs": 220,
+    "folderDurationMs": 190,
+    "launchDurationMs": 200
+  },
+  "background": {
+    "imageFile": null,
+    "scaleType": "centerCrop"
+  }
+}

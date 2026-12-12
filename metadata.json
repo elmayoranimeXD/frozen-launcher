@@ -1,0 +1,6 @@
+{
+  "name": "Frost Launcher",
+  "description": "Launcher Android ligero y fluido con organización inteligente en carpetas y suspensión automática de apps via Root o Shizuku.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

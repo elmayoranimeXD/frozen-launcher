@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/rowSuspendRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="16dp"
+    android:layout_marginVertical="4dp"
+    android:background="@drawable/bg_frost_card"
+    android:clickable="true"
+    android:focusable="true"
+    android:orientation="vertical"
+    android:paddingHorizontal="14dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="8dp">
+
+    <!-- Fila 1: [CheckBox opcional] [Icono] [Nombre en una línea con ellipsize] [X] -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <CheckBox
+            android:id="@+id/cbSelectSuspendApp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginEnd="4dp"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
+        <FrameLayout
+            android:layout_width="40dp"
+            android:layout_height="40dp">
+
+            <ImageView
+                android:id="@+id/ivSuspendAppIcon"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                tools:src="@android:drawable/sym_def_app_icon" />
+
+            <ImageView
+                android:id="@+id/ivSuspendFrozenDot"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_gravity="bottom|end"
+                android:background="@drawable/bg_suspended_badge"
+                android:contentDescription="@string/suspended_badge"
+                android:padding="2dp"
+                android:src="@drawable/ic_frost_snowflake"
+                android:visibility="gone"
+                tools:visibility="visible" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/tvSuspendAppName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            tools:text="Instagram (App con nombre muy largo de prueba)" />
+
+        <ImageButton
+            android:id="@+id/btnRemoveSuspendApp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Quitar de la lista"
+            android:src="@drawable/ic_close" />
+    </LinearLayout>
+
+    <!-- Fila 2: Dos chips compactos Modo y Tiempo con el valor actual -->
+    <com.google.android.material.chip.ChipGroup
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:paddingStart="52dp"
+        android:paddingEnd="4dp"
+        app:chipSpacingHorizontal="8dp"
+        app:chipSpacingVertical="4dp">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAppMode"
+            style="@style/Widget.Material3.Chip.Assist"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            app:chipMinHeight="34dp"
+            app:ensureMinTouchTargetSize="true"
+            tools:text="Modo: Congelar" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAppTiming"
+            style="@style/Widget.Material3.Chip.Assist"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            app:chipMinHeight="34dp"
+            app:ensureMinTouchTargetSize="true"
+            tools:text="Tiempo: Global (Nunca)" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- Fila 3: Excepción en ancho completo para que el texto nunca quede en columna estrecha -->
+    <com.google.android.material.materialswitch.MaterialSwitch
+        android:id="@+id/switchKeepAliveException"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="48dp"
+        android:paddingStart="52dp"
+        android:paddingEnd="4dp"
+        android:text="Excepción: mantener en segundo plano"
+        android:textSize="13sp" />
+</LinearLayout>

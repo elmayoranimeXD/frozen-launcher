@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="frost_primary">#6AD3F2</color>
+    <color name="frost_on_primary">#003546</color>
+    <color name="frost_primary_container">#004D64</color>
+    <color name="frost_on_primary_container">#C8EEFA</color>
+
+    <color name="frost_secondary">#AFCBDB</color>
+    <color name="frost_on_secondary">#1A3340</color>
+    <color name="frost_secondary_container">#304A58</color>
+    <color name="frost_on_secondary_container">#CBE7F7</color>
+
+    <color name="frost_tertiary">#BAC6EA</color>
+    <color name="frost_error">#FFB4AB</color>
+    <color name="frost_on_error">#690005</color>
+
+    <color name="frost_surface">#0C141B</color>
+    <color name="frost_surface_variant">#23303B</color>
+    <color name="frost_on_surface">#E1E8EE</color>
+    <color name="frost_on_surface_variant">#B7C4CC</color>
+</resources>

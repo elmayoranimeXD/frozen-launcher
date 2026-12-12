@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "sunset_glass",
+  "name": "Sunset Glass",
+  "version": "1.2.0",
+  "mode": "dark",
+  "colors": {
+    "accent": "wallpaper",
+    "surface": "#FF1E1524",
+    "text": "#FFFFF2EB",
+    "scrim": "wallpaper"
+  },
+  "transparency": {
+    "dock": 0.28,
+    "drawer": 0.30,
+    "settings": 0.22,
+    "folders": 0.26
+  },
+  "blur": {
+    "enabled": true,
+    "maxRadiusPx": 72
+  },
+  "shapes": {
+    "iconCornerRadiusDp": 26.0,
+    "folderCornerRadiusDp": 28.0,
+    "dockCornerRadiusDp": 32.0
+  },
+  "typography": {
+    "fontFile": null,
+    "textScale": 1.15
+  },
+  "animations": {
+    "profile": "full",
+    "drawerDurationMs": 250,
+    "folderDurationMs": 220,
+    "launchDurationMs": 230
+  },
+  "background": {
+    "imageFile": null,
+    "scaleType": "centerCrop"
+  }
+}

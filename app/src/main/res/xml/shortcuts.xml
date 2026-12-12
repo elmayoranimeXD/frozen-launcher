@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_frost_snowflake"
+        android:shortcutId="unsuspend_all"
+        android:shortcutLongLabel="@string/shortcut_unsuspend_all_long"
+        android:shortcutShortLabel="@string/shortcut_unsuspend_all_short">
+        <intent
+            android:action="com.example.action.UNSUSPEND_ALL"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.frostlauncher.xk92mq" />
+    </shortcut>
+</shortcuts>

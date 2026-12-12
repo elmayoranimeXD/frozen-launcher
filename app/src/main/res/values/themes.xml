@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FrostLauncher" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/frost_primary</item>
+        <item name="colorOnPrimary">@color/frost_on_primary</item>
+        <item name="colorPrimaryContainer">@color/frost_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/frost_on_primary_container</item>
+        <item name="colorSecondary">@color/frost_secondary</item>
+        <item name="colorOnSecondary">@color/frost_on_secondary</item>
+        <item name="colorSecondaryContainer">@color/frost_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/frost_on_secondary_container</item>
+        <item name="colorTertiary">@color/frost_tertiary</item>
+        <item name="colorError">@color/frost_error</item>
+        <item name="colorOnError">@color/frost_on_error</item>
+        <item name="colorSurface">@color/frost_surface</item>
+        <item name="colorOnSurface">@color/frost_on_surface</item>
+        <item name="colorSurfaceVariant">@color/frost_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/frost_on_surface_variant</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Tema principal del Home Launcher: muestra el fondo de pantalla real -->
+    <style name="Theme.FrostLauncher.Wallpaper" parent="Theme.FrostLauncher">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+    </style>
+
+    <!-- Tema translúcido con soporte de desenfoque detrás (Cajón y Ajustes) -->
+    <style name="Theme.FrostLauncher.Translucent" parent="Theme.FrostLauncher">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@style/FrostTranslucentAnimation</item>
+    </style>
+
+    <style name="FrostTranslucentAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/frost_slide_up_in</item>
+        <item name="android:activityOpenExitAnimation">@anim/frost_fade_out</item>
+        <item name="android:activityCloseEnterAnimation">@anim/frost_fade_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/frost_slide_down_out</item>
+    </style>
+</resources>

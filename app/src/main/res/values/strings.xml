@@ -1,0 +1,78 @@
+<resources>
+    <string name="app_name">Frost Launcher</string>
+    <string name="accessibility_service_description">Detecta cuándo cierras o sales de una aplicación para programar su re-congelado o suspensión automática basada en eventos, sin sondeo en segundo plano.</string>
+    <string name="shortcut_unsuspend_all_short">Reactivar todas</string>
+    <string name="shortcut_unsuspend_all_long">Reactivar todas las apps congeladas o suspendidas</string>
+
+    <!-- Home & Drawer -->
+    <string name="search_apps_hint">Buscar aplicaciones…</string>
+    <string name="drawer_handle_label">Desliza hacia arriba o toca para ver todas las apps</string>
+    <string name="all_apps_title">Todas las apps</string>
+    <string name="folders_title">Carpetas</string>
+    <string name="folder_other">Otros</string>
+    <string name="reorganize_all">Organizar en carpetas</string>
+    <string name="remove_from_desktop">Quitar del escritorio</string>
+    <string name="drag_options">Opciones</string>
+    <string name="add_icons">Añadir iconos</string>
+    <string name="hide_icons_in_folders">Ocultar iconos que ya están en carpetas</string>
+    <string name="settings_title">Ajustes</string>
+    <string name="emergency_unsuspend_all">Reactivar todas</string>
+    <string name="undo">Deshacer</string>
+    <string name="cancel">Cancelar</string>
+    <string name="confirm">Confirmar</string>
+    <string name="apply">Aplicar</string>
+    <string name="save">Guardar</string>
+    <string name="close">Cerrar</string>
+
+    <!-- App Context Menu -->
+    <string name="menu_app_info">Información de la app</string>
+    <string name="menu_freeze_now">Congelar</string>
+    <string name="menu_suspend_now">Suspender ahora</string>
+    <string name="menu_unfreeze_permanent">Descongelar de forma permanente</string>
+    <string name="menu_change_mode">Cambiar modo (Congelar / Suspender)</string>
+    <string name="menu_add_to_desktop">Añadir al escritorio</string>
+    <string name="menu_remove_from_desktop">Quitar del escritorio</string>
+    <string name="menu_move_folder">Mover de carpeta</string>
+    <string name="menu_add_auto_suspend">Añadir a auto-congelado</string>
+    <string name="menu_remove_auto_suspend">Quitar de auto-congelado</string>
+    <string name="menu_uninstall">Desinstalar</string>
+    <string name="suspended_badge">Congelada</string>
+
+    <!-- Warnings & Status -->
+    <string name="no_executor_warning">No hay Root ni Shizuku disponible. Configura uno en Ajustes para congelar o reactivar apps.</string>
+    <string name="blocklisted_app_warning">Esta aplicación está protegida en la lista de bloqueo del sistema y nunca puede congelarse ni suspenderse.</string>
+    <string name="system_apps_warning_title">¿Permitir apps de sistema?</string>
+    <string name="system_apps_warning_message">Congelar o suspender aplicaciones del sistema puede provocar fallos graves, reinicios o pérdida de conectividad. La lista de bloqueo crítica seguirá protegida, pero procede bajo tu responsabilidad.</string>
+
+    <!-- v3b Floating Folders & Customization -->
+    <string name="folder_name_hint">Nombre de la carpeta</string>
+    <string name="folder_customize">Personalizar carpeta</string>
+    <string name="folder_resize_handle">Cambiar tamaño de la carpeta arrastrando</string>
+    <string name="folder_size_small">Pequeño</string>
+    <string name="folder_size_medium">Mediano</string>
+    <string name="folder_size_large">Grande</string>
+    <string name="folder_sort_manual">Manual</string>
+    <string name="folder_sort_alpha">A–Z</string>
+    <string name="folder_sort_most_used">Más usados</string>
+    <string name="folder_minimized_size_title">Tamaño de carpeta en escritorio</string>
+    <string name="folder_minimized_global">Global</string>
+    <string name="folder_minimized_1x1">1×1</string>
+    <string name="folder_minimized_2x1">2×1</string>
+    <string name="folder_minimized_2x2">2×2</string>
+    <string name="settings_folder_default_size">Tamaño por defecto de carpetas minimizadas</string>
+    <string name="settings_folder_title_scale">Escala del texto del nombre de carpetas</string>
+
+    <!-- v3c Widgets & Markdown Notes -->
+    <string name="desktop_menu_widgets">Widgets</string>
+    <string name="widgets_picker_title">Añadir widget al escritorio</string>
+    <string name="widget_notes_header">Notas</string>
+    <string name="widget_perf_header">Rendimiento</string>
+    <string name="widget_perf_freed_today">RAM liberada hoy</string>
+    <string name="widget_resize_handle">Cambiar tamaño del widget arrastrando</string>
+    <string name="widget_resize_done">Terminar redimensionado</string>
+    <string name="note_editor_title">Editar nota (Markdown)</string>
+    <string name="note_editor_hint">Escribe aquí en Markdown (# título, **negrita**, *cursiva*, - lista, > cita, `código`)…</string>
+    <string name="note_editor_preview">Vista previa</string>
+    <string name="note_editor_edit">Editar</string>
+    <string name="widget_clock_tap_phrase">Toca para añadir frase</string>
+</resources>

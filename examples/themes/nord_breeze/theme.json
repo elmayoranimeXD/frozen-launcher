@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "nord_breeze",
+  "name": "Nord Breeze",
+  "version": "1.0.0",
+  "mode": "dark",
+  "colors": {
+    "accent": "#FF7FD4E6",
+    "surface": "#FF16212C",
+    "text": "#FFF0F6FA",
+    "scrim": "#550B131B"
+  },
+  "transparency": {
+    "dock": 0.22,
+    "drawer": 0.18,
+    "settings": 0.14,
+    "folders": 0.20
+  },
+  "blur": {
+    "enabled": true,
+    "maxRadiusPx": 52
+  },
+  "shapes": {
+    "iconCornerRadiusDp": 8.0,
+    "folderCornerRadiusDp": 16.0,
+    "dockCornerRadiusDp": 18.0
+  },
+  "typography": {
+    "fontFile": null,
+    "textScale": 1.05
+  },
+  "animations": {
+    "profile": "balanced",
+    "drawerDurationMs": 200,
+    "folderDurationMs": 175,
+    "launchDurationMs": 190
+  },
+  "background": {
+    "imageFile": null,
+    "scaleType": "centerCrop"
+  }
+}
