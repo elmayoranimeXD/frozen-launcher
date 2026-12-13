@@ -271,9 +271,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 is DragPayload.DesktopTile -> {
                     val draggedTile = payload.tile
                     if (draggedTile is DesktopTileModel.AppTile) {
-                        val occupant = grid.allTiles.firstOrNull { tile ->
-                            tile.page == targetPage &&
-                                targetCol in tile.column until (tile.column + tile.spanX) &&
+                        val occupant = grid.pages[targetPage].orEmpty().lastOrNull { tile ->
+                            targetCol in tile.column until (tile.column + tile.spanX) &&
                                 targetRow in tile.row until (tile.row + tile.spanY)
                         }
                         if (occupant == null) {
@@ -284,7 +283,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 targetCol,
                                 targetRow,
                                 grid.columns,
-                                grid.rows
+                                grid.rows,
+                                allowOverlap = prefs.allowWidgetOverlap
                             )
                         } else if (occupant.id == draggedTile.id) {
                             return@launch
@@ -318,7 +318,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                         targetCol,
                                         targetRow,
                                         grid.columns,
-                                        grid.rows
+                                        grid.rows,
+                                        allowOverlap = prefs.allowWidgetOverlap
                                     )
                                 }
                             }
@@ -328,9 +329,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         val sy = draggedTile.spanY.coerceIn(1, grid.rows)
                         val anchorCol = targetCol.coerceIn(0, (grid.columns - sx).coerceAtLeast(0))
                         val anchorRow = targetRow.coerceIn(0, (grid.rows - sy).coerceAtLeast(0))
-                        val colliding = grid.allTiles.filter { other ->
+                        val colliding = grid.pages[targetPage].orEmpty().filter { other ->
                             other.id != draggedTile.id &&
-                                other.page == targetPage &&
                                 anchorCol < other.column + other.spanX &&
                                 anchorCol + sx > other.column &&
                                 anchorRow < other.row + other.spanY &&
@@ -351,7 +351,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 anchorCol,
                                 anchorRow,
                                 grid.columns,
-                                grid.rows
+                                grid.rows,
+                                allowOverlap = prefs.allowWidgetOverlap
                             )
                         }
                     } else if (draggedTile is DesktopTileModel.WidgetTile) {
@@ -370,16 +371,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                             anchorCol,
                             anchorRow,
                             grid.columns,
-                            grid.rows
+                            grid.rows,
+                            allowOverlap = prefs.allowWidgetOverlap
                         )
                     }
                 }
 
                 is DragPayload.FolderApp -> {
                     _openFolderId.value = null
-                    val occupant = grid.allTiles.firstOrNull { tile ->
-                        tile.page == targetPage &&
-                            targetCol in tile.column until (tile.column + tile.spanX) &&
+                    val occupant = grid.pages[targetPage].orEmpty().lastOrNull { tile ->
+                        targetCol in tile.column until (tile.column + tile.spanX) &&
                             targetRow in tile.row until (tile.row + tile.spanY)
                     }
                     when (occupant) {
@@ -417,7 +418,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 )
                             }
                         }
-                        is DesktopTileModel.WidgetTile -> Unit
+                        is DesktopTileModel.WidgetTile -> {
+                            if (prefs.allowWidgetOverlap) {
+                                CrashReporter.recordAction("Sacar app ${payload.app.packageName} sobre widget P$targetPage($targetCol,$targetRow)")
+                                app.launcherRepository.extractAppFromFolderToDesktop(
+                                    packageName = payload.app.packageName,
+                                    sourceFolderId = payload.sourceFolderId,
+                                    targetPage = targetPage,
+                                    targetCol = targetCol,
+                                    targetRow = targetRow
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -488,7 +500,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 globalSpanX = prefs.defaultFolderSpanX,
                 globalSpanY = prefs.defaultFolderSpanY,
                 cols = prefs.desktopColumns,
-                rows = prefs.desktopRows
+                rows = prefs.desktopRows,
+                allowOverlap = prefs.allowWidgetOverlap
             )
         }
     }
@@ -508,7 +521,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         CrashReporter.recordAction("Tamaño global carpetas minimizadas -> ${spanX}x${spanY}")
         viewModelScope.launch(Dispatchers.IO) {
             app.preferencesRepository.setDefaultFolderSpan(spanX, spanY)
-            app.launcherRepository.applyGlobalDefaultFolderSpan(spanX, spanY, cols, rows)
+            app.launcherRepository.applyGlobalDefaultFolderSpan(
+                globalSpanX = spanX,
+                globalSpanY = spanY,
+                cols = cols,
+                rows = rows,
+                allowOverlap = prefs.allowWidgetOverlap
+            )
         }
     }
 
@@ -559,7 +578,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 cols = safeCols,
                 rows = safeRows,
                 overrideSpanX = overrideSpanX,
-                overrideSpanY = overrideSpanY
+                overrideSpanY = overrideSpanY,
+                allowOverlap = prefs.allowWidgetOverlap
             )
         }
     }
@@ -571,7 +591,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val safeRows = prefs.desktopRows.coerceIn(4, 8)
         CrashReporter.recordAction("Redimensionar widget $widgetId -> ${newSpanX}x${newSpanY}")
         viewModelScope.launch(Dispatchers.IO) {
-            app.launcherRepository.resizeDesktopWidget(widgetId, newSpanX, newSpanY, safeCols, safeRows)
+            app.launcherRepository.resizeDesktopWidget(
+                itemId = widgetId,
+                newSpanX = newSpanX,
+                newSpanY = newSpanY,
+                cols = safeCols,
+                rows = safeRows,
+                allowOverlap = prefs.allowWidgetOverlap
+            )
         }
     }
 
@@ -597,6 +624,48 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun updateWidgetAppBarPackages(widgetId: String, packages: List<String>) {
+        if (widgetId.isBlank()) return
+        val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(DesktopWidgetConfig.MAX_APP_BAR_APPS)
+        CrashReporter.recordAction("Actualizar Barra de apps $widgetId (${clean.size} apps)")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.updateDesktopWidgetConfig(
+                widgetId,
+                DesktopWidgetConfig.encodeAppBarPackages(clean)
+            )
+        }
+    }
+
+    fun bringDesktopItemToFront(itemId: String) {
+        if (itemId.isBlank()) return
+        CrashReporter.recordAction("Traer al frente: $itemId")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.bringDesktopItemToFront(itemId)
+        }
+    }
+
+    fun sendDesktopItemToBack(itemId: String) {
+        if (itemId.isBlank()) return
+        CrashReporter.recordAction("Enviar atrás: $itemId")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.sendDesktopItemToBack(itemId)
+        }
+    }
+
+    suspend fun hasOverlappingDesktopItems(): Boolean =
+        app.launcherRepository.hasOverlappingDesktopItems()
+
+    fun disableWidgetOverlapAndResolve() {
+        val prefs = preferences.value
+        val safeCols = prefs.desktopColumns.coerceIn(3, 6)
+        val safeRows = prefs.desktopRows.coerceIn(4, 8)
+        CrashReporter.recordAction("Desactivar superposición de widgets y resolver colisiones")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setAllowWidgetOverlap(false)
+            app.launcherRepository.resolveOverlappingDesktopItems(safeCols, safeRows)
+        }
+    }
+
     fun removeDesktopWidget(tile: DesktopTileModel.WidgetTile) {
         CrashReporter.recordAction("Quitar widget ${tile.id}")
         viewModelScope.launch(Dispatchers.IO) {
@@ -605,12 +674,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateDesktopGridSize(columns: Int, rows: Int) {
+        val prefs = preferences.value
         val safeCols = columns.coerceIn(3, 6)
         val safeRows = rows.coerceIn(4, 8)
         CrashReporter.recordAction("Ajustar cuadrícula a ${safeCols}x${safeRows}")
         viewModelScope.launch(Dispatchers.IO) {
             app.preferencesRepository.setDesktopGridSize(safeCols, safeRows)
-            app.launcherRepository.relocateOutOfBoundsDesktopItems(safeCols, safeRows)
+            app.launcherRepository.relocateOutOfBoundsDesktopItems(
+                cols = safeCols,
+                rows = safeRows,
+                allowOverlap = prefs.allowWidgetOverlap
+            )
         }
     }
 
@@ -707,7 +781,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val maxPage = validTiles.maxOfOrNull { it.page } ?: 0
         val pageCount = (maxPage + 1).coerceAtLeast(1)
-        val byPage = validTiles.groupBy { it.page }
+        val byPage = validTiles
+            .groupBy { it.page }
+            .mapValues { (_, list) -> list.sortedBy { it.item.zOrder } }
         return DesktopGridSnapshot(
             columns = cols,
             rows = rows,

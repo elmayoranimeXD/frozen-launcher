@@ -16,7 +16,8 @@ data class ThemeColorsSpec(
     val text: ThemeColorSource = ThemeColorSource.Wallpaper,
     val scrim: ThemeColorSource = ThemeColorSource.Wallpaper,
     val folderBorder: ThemeColorSource? = null,
-    val glassBorder: ThemeColorSource? = null
+    val glassBorder: ThemeColorSource? = null,
+    val appBarTint: ThemeColorSource? = null
 )
 
 data class ThemeTransparencySpec(
@@ -38,6 +39,7 @@ data class ThemeShapesSpec(
     val dockCornerRadiusDp: Float = 26f,
     val floatingFolderCornerRadiusDp: Float? = null,
     val widgetCornerRadiusDp: Float? = null,
+    val appBarCornerRadiusDp: Float? = null,
     val folderBorderWidthDp: Float = 1.2f,
     val glassBorderWidthDp: Float = 1.25f,
     val glassGlow: Float = 0.55f,
@@ -76,7 +78,9 @@ data class ThemeAnimationsSpec(
 
 data class ThemeBackgroundSpec(
     val imageFile: String? = null,
-    val scaleType: String = SCALE_CENTER_CROP
+    val scaleType: String = SCALE_CENTER_CROP,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.5f
 ) {
     companion object {
         const val SCALE_CENTER_CROP = "centerCrop"
@@ -123,6 +127,7 @@ data class ResolvedFrostTheme(
     val homeScrimColor: Int = 0x260A1520,
     val outlineColor: Int = 0x3378909C,
     val folderBorderColor: Int = 0x3378909C,
+    val appBarTintColor: Int? = null,
     val dockAlpha: Int = 209,
     val drawerAlpha: Int = 194,
     val settingsAlpha: Int = 214,
@@ -134,6 +139,7 @@ data class ResolvedFrostTheme(
     val folderCornerRadiusDp: Float = 24f,
     val floatingFolderCornerRadiusDp: Float = 24f,
     val widgetCornerRadiusDp: Float = 24f,
+    val appBarCornerRadiusDp: Float = 24f,
     val folderBorderWidthDp: Float = 1.2f,
     val dockCornerRadiusDp: Float = 26f,
     val widgetStyle: String = ThemeWidgetsSpec.STYLE_GLASS,
@@ -151,6 +157,8 @@ data class ResolvedFrostTheme(
     val launchDurationMs: Long = 200L,
     val backgroundImagePath: String? = null,
     val backgroundScaleType: String = ThemeBackgroundSpec.SCALE_CENTER_CROP,
+    val backgroundFocusX: Float = 0.5f,
+    val backgroundFocusY: Float = 0.5f,
     val allowParallaxHook: Boolean = false,
     val allowParticlesHook: Boolean = false
 ) {

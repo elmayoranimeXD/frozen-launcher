@@ -41,6 +41,33 @@ class ExactAlarmScheduler(private val context: Context) {
         pi.cancel()
     }
 
+    companion object {
+        private const val REQ_CODE_SCREEN_OFF = -77101
+    }
+
+    fun scheduleScreenOffSuspend(triggerAtMillis: Long, token: Long) {
+        val pi = buildScreenOffPendingIntent(token)
+        if (canScheduleExact()) {
+            alarmManager.setExactAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pi
+            )
+        } else {
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMillis,
+                pi
+            )
+        }
+    }
+
+    fun cancelScreenOffSuspend() {
+        val pi = buildScreenOffPendingIntent(0L)
+        alarmManager.cancel(pi)
+        pi.cancel()
+    }
+
     private fun buildPendingIntent(packageName: String): PendingIntent {
         val intent = Intent(context, SuspendAlarmReceiver::class.java).apply {
             action = SuspendAlarmReceiver.ACTION_SUSPEND_APP
@@ -50,6 +77,19 @@ class ExactAlarmScheduler(private val context: Context) {
         return PendingIntent.getBroadcast(
             context,
             requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildScreenOffPendingIntent(token: Long): PendingIntent {
+        val intent = Intent(context, SuspendAlarmReceiver::class.java).apply {
+            action = SuspendAlarmReceiver.ACTION_SUSPEND_SCREEN_OFF
+            putExtra(SuspendAlarmReceiver.EXTRA_SCREEN_OFF_TOKEN, token)
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQ_CODE_SCREEN_OFF,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

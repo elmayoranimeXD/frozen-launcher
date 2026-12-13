@@ -15,6 +15,7 @@ import com.example.exec.DirectPackageBinderBridge
 import com.example.monitor.AppPackageMonitor
 import com.example.suspend.ExactAlarmScheduler
 import com.example.suspend.SafetyBlocklist
+import com.example.suspend.ScreenStateMonitor
 import com.example.suspend.SuspensionManager
 import com.example.theme.ThemeManager
 import com.google.android.material.color.DynamicColors
@@ -56,6 +57,9 @@ class FrostLauncherApp : Application() {
             iconCache = iconCache,
             packageMonitorProvider = { appPackageMonitor }
         )
+    }
+    val screenStateMonitor: ScreenStateMonitor by lazy {
+        ScreenStateMonitor(this, suspensionManager)
     }
     val appPackageMonitor: AppPackageMonitor by lazy {
         AppPackageMonitor(
@@ -103,6 +107,7 @@ class FrostLauncherApp : Application() {
                     }
             }
             executorManager.warmupAsync()
+            screenStateMonitor.ensureRegistered()
         }
 
         appPackageMonitor.start(safeMode = safeMode)

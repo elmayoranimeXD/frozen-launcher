@@ -165,6 +165,36 @@
         android:textSize="15sp" />
 
     <TextView
+        android:id="@+id/actionBringToFront"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:paddingHorizontal="8dp"
+        android:text="@string/widget_bring_to_front"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/actionSendToBack"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?attr/selectableItemBackground"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:paddingHorizontal="8dp"
+        android:text="@string/widget_send_to_back"
+        android:textColor="?attr/colorOnSurface"
+        android:textSize="15sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/actionAppInfo"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

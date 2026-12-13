@@ -7,6 +7,9 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import com.example.cache.AppIconCache
 import com.example.crash.CrashReporter
@@ -16,6 +19,7 @@ import com.example.data.db.LauncherRepository
 import com.example.data.prefs.DefaultSuspendTiming
 import com.example.data.prefs.FrostPreferences
 import com.example.data.prefs.PreferencesRepository
+import com.example.data.prefs.ScreenOffSuspendTiming
 import com.example.data.prefs.SuspendCommandMethod
 import com.example.exec.CommandExecutorManager
 import com.example.exec.CommandResult
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 data class UnsuspendAllResult(
     val attempted: Int,
@@ -65,6 +70,10 @@ class SuspensionManager(
 
     private val _launchingLabel = MutableStateFlow<String?>(null)
     val launchingLabel: StateFlow<String?> = _launchingLabel.asStateFlow()
+
+    private val screenOffGeneration = AtomicLong(0L)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingScreenOffRunnable: Runnable? = null
 
     fun resolveEffectiveMethod(app: AppEntryEntity?, prefs: FrostPreferences): SuspendCommandMethod {
         return when (app?.freezeModeOverride) {
@@ -501,6 +510,81 @@ class SuspensionManager(
         val frozen = repository.getFrozenApp(packageName)
         if ((!app.inSuspendList && frozen == null) || app.keepAliveException || app.isSuspended) return
         suspendAppNow(packageName)
+    }
+
+    suspend fun onScreenOff() {
+        val prefs = prefsRepo.getSnapshot()
+        if (prefs.screenOffSuspendTiming == ScreenOffSuspendTiming.OFF) {
+            return
+        }
+        cancelPendingScreenOffTimers()
+        val gen = screenOffGeneration.incrementAndGet()
+        if (prefs.screenOffSuspendTiming == ScreenOffSuspendTiming.IMMEDIATE) {
+            executeScreenOffSuspend(expectedGen = gen)
+            return
+        }
+        val delayMs = when (prefs.screenOffSuspendTiming) {
+            ScreenOffSuspendTiming.ONE_MINUTE -> 60_000L
+            ScreenOffSuspendTiming.FIVE_MINUTES -> 300_000L
+            ScreenOffSuspendTiming.CUSTOM ->
+                prefs.screenOffCustomDelaySeconds.coerceIn(10, 3600) * 1000L
+            ScreenOffSuspendTiming.IMMEDIATE -> 0L
+            ScreenOffSuspendTiming.OFF -> return
+        }
+        val triggerAt = System.currentTimeMillis() + delayMs
+        alarmScheduler.scheduleScreenOffSuspend(triggerAt, gen)
+        val backupRunnable = Runnable {
+            backgroundScope.launch {
+                executeScreenOffSuspend(expectedGen = gen)
+            }
+        }
+        pendingScreenOffRunnable = backupRunnable
+        mainHandler.postDelayed(backupRunnable, delayMs)
+    }
+
+    fun onScreenOn() {
+        screenOffGeneration.incrementAndGet()
+        cancelPendingScreenOffTimers()
+    }
+
+    private fun cancelPendingScreenOffTimers() {
+        pendingScreenOffRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingScreenOffRunnable = null
+        alarmScheduler.cancelScreenOffSuspend()
+    }
+
+    suspend fun executeScreenOffSuspend(expectedGen: Long? = null): Int {
+        if (expectedGen != null) {
+            if (!screenOffGeneration.compareAndSet(expectedGen, expectedGen + 1L)) {
+                return 0
+            }
+        }
+        pendingScreenOffRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingScreenOffRunnable = null
+        alarmScheduler.cancelScreenOffSuspend()
+
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (powerManager?.isInteractive == true) {
+            return 0
+        }
+
+        val prefs = prefsRepo.getSnapshot()
+        if (prefs.screenOffSuspendTiming == ScreenOffSuspendTiming.OFF) {
+            return 0
+        }
+
+        val candidates = repository.getSuspendListAppsOnce()
+        var frozenCount = 0
+        for (app in candidates) {
+            if (safetyBlocklist.isProtected(app.packageName)) continue
+            if (app.keepAliveException || app.isSuspended) continue
+            if (app.isSystemApp && !prefs.allowSystemAppsInSuspendList) continue
+            val res = suspendAppNow(app.packageName)
+            if (res is CommandResult.Success) {
+                frozenCount++
+            }
+        }
+        return frozenCount
     }
 
     suspend fun restoreAfterBoot() {

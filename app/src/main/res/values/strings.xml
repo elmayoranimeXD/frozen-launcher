@@ -75,4 +75,44 @@
     <string name="note_editor_preview">Vista previa</string>
     <string name="note_editor_edit">Editar</string>
     <string name="widget_clock_tap_phrase">Toca para añadir frase</string>
+
+    <!-- v3d Sistema de temas para IA -->
+    <string name="theme_import_json">Pegar JSON</string>
+    <string name="theme_pick_background">Fondo aparte</string>
+    <string name="theme_copy_ai_instructions">Copiar instrucciones para IA</string>
+    <string name="theme_share_template">Compartir plantilla</string>
+    <string name="theme_ai_instructions_copied">Instrucciones TEMA_PARA_IA.md copiadas al portapapeles.</string>
+    <string name="theme_ai_instructions_error">No se pudieron leer las instrucciones para IA.</string>
+    <string name="theme_paste_json_title">Importar tema pegando JSON</string>
+    <string name="theme_paste_json_hint">Pega aquí el contenido completo de theme.json…</string>
+    <string name="theme_paste_from_clipboard">Pegar portapapeles</string>
+    <string name="theme_choose_optional_bg">Elegir imagen de fondo (opcional)</string>
+    <string name="theme_optional_bg_none">Sin imagen adicional seleccionada</string>
+    <string name="theme_optional_bg_selected">Imagen seleccionada: %1$s</string>
+    <string name="theme_validate_and_preview">Validar y previsualizar</string>
+    <string name="theme_validation_error_title">Error al validar el tema</string>
+    <string name="theme_copy_errors">Copiar errores</string>
+    <string name="theme_validation_errors_copied">Informe de errores copiado para enviarlo a la IA.</string>
+    <string name="theme_applied_with_undo">Tema «%1$s» aplicado.</string>
+    <string name="theme_revert_previous">Volver al tema anterior</string>
+    <string name="theme_reverted_to">Tema anterior «%1$s» restaurado.</string>
+    <string name="theme_previous_deleted_fallback">El tema anterior «%1$s» fue borrado; se restauró el tema por defecto.</string>
+
+    <!-- v3e Fondo grande, congelado al apagar pantalla, barra de apps y superposición -->
+    <string name="settings_screen_off_title">Al apagar la pantalla</string>
+    <string name="settings_screen_off_off">Desactivado</string>
+    <string name="settings_screen_off_immediate">Inmediato</string>
+    <string name="settings_screen_off_1min">1 min</string>
+    <string name="settings_screen_off_5min">5 min</string>
+    <string name="settings_screen_off_custom">Personalizado</string>
+    <string name="settings_screen_off_custom_secs">Personalizado (%1$ds)</string>
+    <string name="settings_allow_widget_overlap">Permitir que los widgets se superpongan</string>
+    <string name="widget_overlap_disable_title">¿Reorganizar elementos superpuestos?</string>
+    <string name="widget_overlap_disable_message">Hay elementos superpuestos en tu escritorio. Al desactivar esta opción se moverán los que choquen a huecos libres sin perder ninguno.</string>
+    <string name="widget_bring_to_front">Traer al frente</string>
+    <string name="widget_send_to_back">Enviar atrás</string>
+    <string name="widget_app_bar_add_app">Añadir app</string>
+    <string name="widget_app_bar_reorder">Reordenar o quitar apps</string>
+    <string name="widget_app_bar_empty">Toca para añadir apps</string>
+    <string name="widget_app_bar_limit_reached">Máximo 8 apps en la barra.</string>
 </resources>

@@ -150,7 +150,8 @@ data class DesktopItemEntity(
     val spanX: Int = 1,
     val spanY: Int = 1,
     val widgetType: String? = null,
-    val widgetConfigJson: String? = null
+    val widgetConfigJson: String? = null,
+    val zOrder: Int = 0
 ) {
     companion object {
         const val TYPE_APP = "app"

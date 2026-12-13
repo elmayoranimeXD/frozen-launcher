@@ -29,7 +29,8 @@ class GlassCardDrawable(
     borderHighlightColor: Int,
     glowStrength: Float,
     isDark: Boolean,
-    widgetStyle: String = ThemeWidgetsSpec.STYLE_GLASS
+    widgetStyle: String = ThemeWidgetsSpec.STYLE_GLASS,
+    private val liquidHighlight: Boolean = false
 ) : Drawable() {
 
     private var cornerPx: Float = cornerRadiusPx.coerceAtLeast(0f)
@@ -43,6 +44,7 @@ class GlassCardDrawable(
     private val rimStartColor: Int
     private val rimMidColor: Int
     private val rimEndColor: Int
+    private val liquidHighlightCenterColor: Int = if (isDark) 0x5CE0F4FF.toInt() else 0x85FFFFFF.toInt()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -51,9 +53,13 @@ class GlassCardDrawable(
         style = Paint.Style.STROKE
         strokeWidth = strokePx
     }
+    private val topSpecularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
 
     private val fillRect = RectF()
     private val borderRect = RectF()
+    private val specularRect = RectF()
 
     init {
         val safeAlpha = alpha.coerceIn(0, 255)
@@ -115,7 +121,7 @@ class GlassCardDrawable(
             bounds.bottom - halfStroke
         )
 
-        if (styleKey == ThemeWidgetsSpec.STYLE_GLASS && topLeftFillColor != bottomRightFillColor) {
+        if ((styleKey == ThemeWidgetsSpec.STYLE_GLASS || liquidHighlight) && topLeftFillColor != bottomRightFillColor) {
             fillPaint.shader = LinearGradient(
                 bounds.left.toFloat(),
                 bounds.top.toFloat(),
@@ -143,6 +149,24 @@ class GlassCardDrawable(
         } else {
             borderPaint.shader = null
         }
+
+        if (liquidHighlight && w > 12f && h > 8f) {
+            val hInset = (cornerPx * 0.45f).coerceIn(4f, w * 0.25f)
+            val topY = bounds.top + strokePx + 1.5f
+            val bandH = (h * 0.14f).coerceIn(2f, 8f)
+            specularRect.set(bounds.left + hInset, topY, bounds.right - hInset, topY + bandH)
+            topSpecularPaint.shader = LinearGradient(
+                specularRect.left,
+                specularRect.top,
+                specularRect.right,
+                specularRect.top,
+                intArrayOf(Color.TRANSPARENT, liquidHighlightCenterColor, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            topSpecularPaint.shader = null
+        }
     }
 
     override fun draw(canvas: Canvas) {
@@ -152,6 +176,10 @@ class GlassCardDrawable(
 
         val clampedRadius = cornerPx.coerceAtMost(minOf(w, h) * 0.5f)
         canvas.drawRoundRect(fillRect, clampedRadius, clampedRadius, fillPaint)
+        if (liquidHighlight && topSpecularPaint.shader != null) {
+            val specRadius = specularRect.height() * 0.5f
+            canvas.drawRoundRect(specularRect, specRadius, specRadius, topSpecularPaint)
+        }
         if (strokePx > 0f) {
             val rimRadius = (clampedRadius - strokePx * 0.5f).coerceAtLeast(0f)
             canvas.drawRoundRect(borderRect, rimRadius, rimRadius, borderPaint)

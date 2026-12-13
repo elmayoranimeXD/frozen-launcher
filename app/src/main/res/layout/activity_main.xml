@@ -86,6 +86,16 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/tvExecutorBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:textColor="?attr/colorPrimary"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                tools:text="Shizuku" />
+
             <ImageButton
                 android:id="@+id/btnHomeReorganize"
                 android:layout_width="48dp"
@@ -191,50 +201,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Barra de búsqueda rápida -->
-        <LinearLayout
-            android:id="@+id/homeSearchBar"
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginHorizontal="20dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_frost_pill"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="18dp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/homeHeader">
-
-            <ImageView
-                android:id="@+id/ivHomeSearchIcon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_search" />
-
-            <TextView
-                android:id="@+id/tvHomeSearchHint"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_weight="1"
-                android:text="@string/search_apps_hint"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/tvExecutorBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textColor="?attr/colorPrimary"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                tools:text="Shizuku" />
-        </LinearLayout>
-
         <!-- Aviso visible si se activó Modo Seguro anti-bucle (>3 cierres en <1 min) -->
         <LinearLayout
             android:id="@+id/safeModeBanner"
@@ -253,7 +219,7 @@
             android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/homeSearchBar">
+            app:layout_constraintTop_toBottomOf="@id/homeHeader">
 
             <ImageView
                 android:layout_width="18dp"
@@ -313,50 +279,18 @@
             app:layout_constraintBottom_toTopOf="@id/homeDockBar"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/homeSearchBar" />
+            app:layout_constraintTop_toBottomOf="@id/homeHeader" />
 
         <!-- Dock fijo debajo -->
-        <LinearLayout
+        <include
             android:id="@+id/homeDockBar"
+            layout="@layout/view_home_dock"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginBottom="14dp"
-            android:gravity="center"
-            android:orientation="horizontal"
-            android:paddingHorizontal="20dp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent">
-
-            <LinearLayout
-                android:id="@+id/homeDrawerHandle"
-                android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_frost_pill"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingHorizontal="20dp">
-
-                <ImageView
-                    android:id="@+id/ivHomeDrawerIcon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_chevron_up" />
-
-                <TextView
-                    android:id="@+id/tvHomeDrawerLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="@string/all_apps_title"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
+            app:layout_constraintStart_toStartOf="parent" />
     </com.example.ui.home.SwipeUpHomeLayout>
 
     <!-- Capa de carpeta abierta translúcida dentro de MainActivity -->

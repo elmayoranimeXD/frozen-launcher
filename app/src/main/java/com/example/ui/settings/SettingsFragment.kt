@@ -1,5 +1,8 @@
 package com.example.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -11,12 +14,19 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
@@ -33,6 +43,7 @@ import com.example.data.prefs.DefaultSuspendTiming
 import com.example.data.prefs.ExecutorPreference
 import com.example.data.prefs.FrostPreferences
 import com.example.data.prefs.PerformanceProfile
+import com.example.data.prefs.ScreenOffSuspendTiming
 import com.example.data.prefs.SuspendCommandMethod
 import com.example.data.prefs.ThemeMode
 import com.example.databinding.FragmentSettingsBinding
@@ -43,11 +54,17 @@ import com.example.suspend.FrostAccessibilityService
 import com.example.theme.FrostThemeSpec
 import com.example.theme.InstalledThemeEntry
 import com.example.theme.ResolvedFrostTheme
+import com.example.theme.RevertThemeResult
+import com.example.theme.StagedThemePreview
+import com.example.theme.ThemeAppliedEvent
 import com.example.theme.ThemePackageManager
+import com.example.theme.ThemeValidationException
+import com.example.theme.ThemeValidationReport
 import com.example.ui.LauncherViewModel
 import com.example.ui.common.CrashReportUiHelper
 import com.example.ui.util.BlurHelper
 import com.example.ui.util.HapticHelper
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.snackbar.Snackbar
@@ -56,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.File
+import java.nio.charset.StandardCharsets
 import kotlin.math.roundToInt
 
 class SettingsFragment : Fragment() {
@@ -91,11 +109,34 @@ class SettingsFragment : Fragment() {
 
     private var pendingExportSpec: FrostThemeSpec? = null
     private var pendingExportDir: File? = null
+    private var pendingJsonBgUri: Uri? = null
+    private var onJsonBgPickedCallback: ((Uri) -> Unit)? = null
+    private var activeInfoSnackbar: Snackbar? = null
+    private var activeUndoSnackbar: Snackbar? = null
+    private var activeUndoToken: Long = -1L
+    private var isTearingDownView: Boolean = false
+    private var themeProgressDialog: AlertDialog? = null
+    private var themeProgressMessageView: TextView? = null
 
     private val importThemeLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 handleImportThemeUri(uri)
+            }
+        }
+
+    private val pickJsonBgLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                pendingJsonBgUri = uri
+                onJsonBgPickedCallback?.invoke(uri)
+            }
+        }
+
+    private val pickStandaloneBgLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                handleStandaloneBackgroundUri(uri)
             }
         }
 
@@ -138,6 +179,8 @@ class SettingsFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        isTearingDownView = false
+        activeUndoToken = -1L
 
         try {
             Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -166,6 +209,14 @@ class SettingsFragment : Fragment() {
             Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
         } catch (_: Throwable) {
         }
+        onJsonBgPickedCallback = null
+        isTearingDownView = true
+        activeInfoSnackbar?.dismiss()
+        activeInfoSnackbar = null
+        activeUndoSnackbar?.dismiss()
+        activeUndoSnackbar = null
+        activeUndoToken = -1L
+        dismissThemeProcessingProgress()
         binding.rvSettingsUnified.adapter = null
         suspendListAdapter?.clearListeners()
         suspendListAdapter = null
@@ -395,6 +446,26 @@ class SettingsFragment : Fragment() {
             startExportTheme(spec, dir)
         }
 
+        hb.btnImportThemeJson.setOnClickListener {
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            showPasteThemeJsonDialog()
+        }
+
+        hb.btnPickThemeBackground.setOnClickListener {
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            launchImagePicker(pickStandaloneBgLauncher)
+        }
+
+        hb.btnCopyAiInstructions.setOnClickListener {
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            copyAiInstructionsToClipboard()
+        }
+
+        hb.btnShareThemeTemplate.setOnClickListener {
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            shareCurrentThemeTemplate()
+        }
+
         hb.chipGroupDesktopCols.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             val cols = when (checkedIds.first()) {
@@ -444,6 +515,38 @@ class SettingsFragment : Fragment() {
             }
         })
 
+        hb.switchAllowWidgetOverlap.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
+            val ctx = context ?: return@setOnCheckedChangeListener
+            if (isChecked) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setAllowWidgetOverlap(true)
+                }
+            } else {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val hasOverlaps = vm.hasOverlappingDesktopItems()
+                    if (!isAdded) return@launch
+                    if (!hasOverlaps) {
+                        app.preferencesRepository.setAllowWidgetOverlap(false)
+                    } else {
+                        isBindingPrefs = true
+                        hb.switchAllowWidgetOverlap.isChecked = true
+                        isBindingPrefs = false
+                        MaterialAlertDialogBuilder(ctx)
+                            .setTitle(R.string.widget_overlap_disable_title)
+                            .setMessage(R.string.widget_overlap_disable_message)
+                            .setPositiveButton(R.string.confirm) { _, _ ->
+                                if (isAdded) {
+                                    vm.disableWidgetOverlapAndResolve()
+                                }
+                            }
+                            .setNegativeButton(R.string.cancel, null)
+                            .show()
+                    }
+                }
+            }
+        }
+
         hb.chipGroupExecutor.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
             val pref = when (checkedIds.first()) {
@@ -491,6 +594,36 @@ class SettingsFragment : Fragment() {
                     viewLifecycleOwner.lifecycleScope.launch {
                         app.preferencesRepository.setDefaultCustomDelaySeconds(seconds)
                         app.preferencesRepository.setDefaultSuspendTiming(DefaultSuspendTiming.CUSTOM)
+                    }
+                }
+            }
+        }
+
+        hb.chipGroupScreenOffTiming.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            when (checkedIds.first()) {
+                R.id.chipScreenOffOff -> viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.OFF)
+                    app.suspensionManager.onScreenOn()
+                }
+                R.id.chipScreenOffImmediate -> viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.IMMEDIATE)
+                }
+                R.id.chipScreenOff1Min -> viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.ONE_MINUTE)
+                }
+                R.id.chipScreenOff5Min -> viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.FIVE_MINUTES)
+                }
+                R.id.chipScreenOffCustom -> promptCustomSecondsDialog(
+                    initialSeconds = viewModel.preferences.value.screenOffCustomDelaySeconds,
+                    minSeconds = 10,
+                    maxSeconds = 3600,
+                    title = "Retraso al apagar pantalla (segundos)"
+                ) { seconds ->
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        app.preferencesRepository.setScreenOffCustomDelaySeconds(seconds)
+                        app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.CUSTOM)
                     }
                 }
             }
@@ -733,45 +866,20 @@ class SettingsFragment : Fragment() {
     private fun handleImportThemeUri(uri: Uri) {
         val ctx = context ?: return
         if (!isAdded) return
+        showThemeProcessingProgress("Importando paquete de tema…")
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                ThemePackageManager.inspectAndStageZip(ctx.applicationContext, uri)
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    ThemePackageManager.inspectAndStageZip(ctx.applicationContext, uri) { msg ->
+                        updateThemeProcessingProgress(msg)
+                    }
+                }
+            } finally {
+                dismissThemeProcessingProgress()
             }
             if (!isAdded) return@launch
             result.onSuccess { staged ->
-                val curCtx = context ?: return@onSuccess
-                ThemePreviewDialogHelper.showPreviewDialog(
-                    context = curCtx,
-                    themeManager = viewModel.themeManager,
-                    staged = staged,
-                    onApply = { confirmed ->
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            val res = viewModel.themeManager.installAndMaybeApplyStagedTheme(confirmed, applyNow = true)
-                            _binding?.let { b ->
-                                val msg = res.fold(
-                                    onSuccess = { "Tema '${it.spec.name}' instalado y aplicado." },
-                                    onFailure = { "Error al aplicar el tema: ${it.message}" }
-                                )
-                                Snackbar.make(b.settingsRoot, msg, Snackbar.LENGTH_LONG).show()
-                            }
-                        }
-                    },
-                    onInstallOnly = { confirmed ->
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            val res = viewModel.themeManager.installAndMaybeApplyStagedTheme(confirmed, applyNow = false)
-                            _binding?.let { b ->
-                                val msg = res.fold(
-                                    onSuccess = { "Tema '${it.spec.name}' guardado en la lista." },
-                                    onFailure = { "Error al guardar el tema: ${it.message}" }
-                                )
-                                Snackbar.make(b.settingsRoot, msg, Snackbar.LENGTH_LONG).show()
-                            }
-                        }
-                    },
-                    onCancel = { cancelled ->
-                        cancelled.stagingDir.deleteRecursively()
-                    }
-                )
+                presentStagedThemePreview(staged)
             }.onFailure { err ->
                 CrashReporter.recordThemeFailureReport(
                     ctx.applicationContext,
@@ -779,15 +887,430 @@ class SettingsFragment : Fragment() {
                     "Error validando ZIP importado: ${err.message}",
                     err
                 )
+                showValidationErrorDialog(err, uri.lastPathSegment ?: "tema.zip")
+            }
+        }
+    }
+
+    private fun handleStandaloneBackgroundUri(uri: Uri) {
+        val ctx = context ?: return
+        if (!isAdded) return
+        val (baseSpec, sourceDir) = viewModel.themeManager.buildCurrentBaseSpecAndDir()
+        showThemeProcessingProgress("Procesando imagen de fondo…")
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    ThemePackageManager.inspectAndStageBackgroundForSpec(
+                        context = ctx.applicationContext,
+                        baseSpec = baseSpec,
+                        sourceDir = sourceDir,
+                        backgroundUri = uri
+                    ) { msg ->
+                        updateThemeProcessingProgress(msg)
+                    }
+                }
+            } finally {
+                dismissThemeProcessingProgress()
+            }
+            if (!isAdded) return@launch
+            result.onSuccess { staged ->
+                presentStagedThemePreview(staged)
+            }.onFailure { err ->
+                CrashReporter.recordThemeFailureReport(
+                    ctx.applicationContext,
+                    uri.lastPathSegment ?: "background_image",
+                    "Error validando imagen de fondo: ${err.message}",
+                    err
+                )
+                showValidationErrorDialog(err, uri.lastPathSegment ?: "imagen_fondo")
+            }
+        }
+    }
+
+    private fun showPasteThemeJsonDialog() {
+        val ctx = context ?: return
+        if (!isAdded) return
+        pendingJsonBgUri = null
+
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).roundToInt()
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (12 * density).roundToInt(), pad, (6 * density).roundToInt())
+        }
+
+        val jsonInput = EditText(ctx).apply {
+            hint = getString(R.string.theme_paste_json_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            minLines = 6
+            maxLines = 12
+            gravity = Gravity.TOP or Gravity.START
+        }
+        container.addView(jsonInput)
+
+        val btnPasteClipboard = MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.materialButtonOutlinedStyle
+        ).apply {
+            text = getString(R.string.theme_paste_from_clipboard)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (6 * density).roundToInt()
+            }
+            setOnClickListener {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                if (!clipText.isNullOrBlank()) {
+                    jsonInput.setText(clipText)
+                }
+            }
+        }
+        container.addView(btnPasteClipboard)
+
+        val tvBgStatus = TextView(ctx).apply {
+            text = getString(R.string.theme_optional_bg_none)
+            textSize = 12f
+            setPadding(0, (10 * density).roundToInt(), 0, (4 * density).roundToInt())
+        }
+        container.addView(tvBgStatus)
+
+        val btnPickBg = MaterialButton(ctx).apply {
+            text = getString(R.string.theme_choose_optional_bg)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setOnClickListener {
+                launchImagePicker(pickJsonBgLauncher)
+            }
+        }
+        container.addView(btnPickBg)
+
+        onJsonBgPickedCallback = { uri ->
+            val label = uri.lastPathSegment?.substringAfterLast('/') ?: "imagen"
+            tvBgStatus.text = getString(R.string.theme_optional_bg_selected, label)
+        }
+
+        val scroll = ScrollView(ctx).apply { addView(container) }
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.theme_paste_json_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.theme_validate_and_preview) { _, _ ->
+                val rawJson = jsonInput.text?.toString().orEmpty()
+                val chosenBg = pendingJsonBgUri
+                pendingJsonBgUri = null
+                onJsonBgPickedCallback = null
+                if (!isAdded) return@setPositiveButton
+                showThemeProcessingProgress("Validando tema…")
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = try {
+                        withContext(Dispatchers.IO) {
+                            ThemePackageManager.inspectAndStageJson(
+                                context = ctx.applicationContext,
+                                jsonText = rawJson,
+                                optionalBackgroundUri = chosenBg
+                            ) { msg ->
+                                updateThemeProcessingProgress(msg)
+                            }
+                        }
+                    } finally {
+                        dismissThemeProcessingProgress()
+                    }
+                    if (!isAdded) return@launch
+                    result.onSuccess { staged ->
+                        presentStagedThemePreview(staged)
+                    }.onFailure { err ->
+                        CrashReporter.recordThemeFailureReport(
+                            ctx.applicationContext,
+                            "json_pegado",
+                            "Error validando JSON pegado: ${err.message}",
+                            err
+                        )
+                        showValidationErrorDialog(err, "JSON pegado")
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                pendingJsonBgUri = null
+                onJsonBgPickedCallback = null
+            }
+            .setOnDismissListener {
+                onJsonBgPickedCallback = null
+            }
+            .show()
+    }
+
+    private fun presentStagedThemePreview(staged: StagedThemePreview) {
+        val curCtx = context ?: return
+        ThemePreviewDialogHelper.showPreviewDialog(
+            context = curCtx,
+            themeManager = viewModel.themeManager,
+            staged = staged,
+            iconCache = app.iconCache,
+            onApply = { confirmed ->
+                if (!isAdded) return@showPreviewDialog
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val res = viewModel.themeManager.installAndMaybeApplyStagedTheme(confirmed, applyNow = true)
+                    res.onFailure { err ->
+                        _binding?.let { b ->
+                            Snackbar.make(
+                                b.settingsRoot,
+                                "Error al aplicar el tema: ${err.message}",
+                                Snackbar.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            },
+            onInstallOnly = { confirmed ->
+                if (!isAdded) return@showPreviewDialog
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val res = viewModel.themeManager.installAndMaybeApplyStagedTheme(confirmed, applyNow = false)
+                    _binding?.let { b ->
+                        val msg = res.fold(
+                            onSuccess = { "Tema '${it.spec.name}' guardado en la lista." },
+                            onFailure = { "Error al guardar el tema: ${it.message}" }
+                        )
+                        Snackbar.make(b.settingsRoot, msg, Snackbar.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onCancel = { cancelled ->
+                cancelled.stagingDir.deleteRecursively()
+            }
+        )
+    }
+
+    private fun showThemeProcessingProgress(initialMessage: String) {
+        val ctx = context ?: return
+        if (!isAdded) return
+        dismissThemeProcessingProgress()
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).roundToInt()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        val spinner = ProgressBar(ctx).apply {
+            isIndeterminate = true
+        }
+        val tv = TextView(ctx).apply {
+            text = initialMessage
+            textSize = 14f
+            setPadding((16 * density).roundToInt(), 0, 0, 0)
+        }
+        row.addView(spinner)
+        row.addView(tv)
+        themeProgressMessageView = tv
+        themeProgressDialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle("Procesando tema")
+            .setView(row)
+            .setCancelable(false)
+            .create()
+            .also { it.show() }
+    }
+
+    private fun updateThemeProcessingProgress(message: String) {
+        val b = _binding ?: return
+        b.settingsRoot.post {
+            if (isAdded && !isTearingDownView) {
+                themeProgressMessageView?.text = message
+            }
+        }
+    }
+
+    private fun dismissThemeProcessingProgress() {
+        runCatching { themeProgressDialog?.dismiss() }
+        themeProgressDialog = null
+        themeProgressMessageView = null
+    }
+
+    private fun showValidationErrorDialog(err: Throwable, sourceLabel: String) {
+        val ctx = context ?: return
+        val formattedText = if (err is ThemeValidationException) {
+            err.report.formatForUserAndAi()
+        } else {
+            ThemeValidationReport(
+                sourceName = sourceLabel,
+                issues = emptyList()
+            ).formatForUserAndAi() + "\n\nDetalle: ${err.message ?: "Error desconocido"}"
+        }
+
+        val density = resources.displayMetrics.density
+        val pad = (18 * density).roundToInt()
+        val body = TextView(ctx).apply {
+            text = formattedText
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(pad, (12 * density).roundToInt(), pad, (8 * density).roundToInt())
+        }
+        val scroll = ScrollView(ctx).apply { addView(body) }
+
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(R.string.theme_validation_error_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.theme_copy_errors) { _, _ ->
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("theme_validation_errors", formattedText))
+                _binding?.let { b ->
+                    activeInfoSnackbar = Snackbar.make(b.settingsRoot, R.string.theme_validation_errors_copied, Snackbar.LENGTH_SHORT).also {
+                        it.show()
+                    }
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun copyAiInstructionsToClipboard() {
+        val ctx = context ?: return
+        if (!isAdded) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val contentResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    ctx.applicationContext.assets.open("TEMA_PARA_IA.md")
+                        .bufferedReader(StandardCharsets.UTF_8)
+                        .use { it.readText() }
+                }
+            }
+            if (!isAdded) return@launch
+            contentResult.onSuccess { text ->
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("TEMA_PARA_IA.md", text))
+                CrashReporter.recordAction("Copiar instrucciones de tema para IA (${text.length} chars)")
+                _binding?.let { b ->
+                    activeInfoSnackbar = Snackbar.make(b.settingsRoot, R.string.theme_ai_instructions_copied, Snackbar.LENGTH_SHORT).also {
+                        it.show()
+                    }
+                }
+            }.onFailure { err ->
                 _binding?.let { b ->
                     Snackbar.make(
                         b.settingsRoot,
-                        "ZIP inválido o inseguro: ${err.message}",
+                        "${getString(R.string.theme_ai_instructions_error)} ${err.message.orEmpty()}",
                         Snackbar.LENGTH_LONG
                     ).show()
                 }
             }
         }
+    }
+
+    private fun shareCurrentThemeTemplate() {
+        val ctx = context ?: return
+        if (!isAdded) return
+        val (spec, dir) = viewModel.themeManager.buildExportSpecForCurrent()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val zipResult = withContext(Dispatchers.IO) {
+                ThemePackageManager.buildShareableTemplateZip(ctx.applicationContext, spec, dir)
+            }
+            if (!isAdded) return@launch
+            zipResult.onSuccess { file ->
+                try {
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Plantilla tema Frost Launcher (${spec.name})")
+                        clipData = ClipData.newRawUri(file.name, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    CrashReporter.recordAction("Compartir plantilla de tema (${spec.id})")
+                    startActivity(Intent.createChooser(sendIntent, getString(R.string.theme_share_template)))
+                } catch (t: Throwable) {
+                    _binding?.let { b ->
+                        Snackbar.make(
+                            b.settingsRoot,
+                            "No se pudo compartir la plantilla: ${t.message}",
+                            Snackbar.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }.onFailure { err ->
+                _binding?.let { b ->
+                    Snackbar.make(
+                        b.settingsRoot,
+                        "Error al preparar plantilla ZIP: ${err.message}",
+                        Snackbar.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun launchImagePicker(launcher: ActivityResultLauncher<Array<String>>) {
+        try {
+            launcher.launch(arrayOf("image/webp", "image/png", "image/jpeg"))
+        } catch (_: Throwable) {
+            launcher.launch(arrayOf("image/*"))
+        }
+    }
+
+    private fun showThemeUndoSnackbar(event: ThemeAppliedEvent, durationMs: Int = 10_000) {
+        val b = _binding ?: return
+        if (!isAdded) return
+        val token = event.previousSnapshot.applicationToken
+        if (activeUndoToken == token && activeUndoSnackbar?.isShownOrQueued == true) {
+            return
+        }
+        activeInfoSnackbar?.dismiss()
+        activeInfoSnackbar = null
+        activeUndoSnackbar?.dismiss()
+        activeUndoToken = token
+        val sb = Snackbar.make(
+            b.settingsRoot,
+            getString(R.string.theme_applied_with_undo, event.appliedEntry.spec.name),
+            durationMs.coerceIn(1_500, 10_000)
+        )
+        sb.setAction(R.string.theme_revert_previous) {
+            if (!isAdded) return@setAction
+            viewLifecycleOwner.lifecycleScope.launch {
+                when (val result = viewModel.themeManager.revertToPreviousTheme(event.previousSnapshot)) {
+                    is RevertThemeResult.Restored -> {
+                        _binding?.let { cur ->
+                            Snackbar.make(
+                                cur.settingsRoot,
+                                getString(R.string.theme_reverted_to, result.restoredName),
+                                Snackbar.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                    is RevertThemeResult.FallbackToDefault -> {
+                        _binding?.let { cur ->
+                            Snackbar.make(
+                                cur.settingsRoot,
+                                getString(R.string.theme_previous_deleted_fallback, result.missingThemeName),
+                                Snackbar.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                    RevertThemeResult.StaleIgnored -> Unit
+                }
+            }
+        }
+        sb.addCallback(object : Snackbar.Callback() {
+            override fun onDismissed(transientBottomBar: Snackbar?, dismissEvent: Int) {
+                if (activeUndoSnackbar === transientBottomBar) {
+                    activeUndoSnackbar = null
+                    activeUndoToken = -1L
+                }
+                if (!isTearingDownView &&
+                    dismissEvent != DISMISS_EVENT_CONSECUTIVE
+                ) {
+                    viewModel.themeManager.clearPendingUndo(token)
+                }
+            }
+        })
+        activeUndoSnackbar = sb
+        sb.show()
     }
 
     private fun startExportTheme(spec: FrostThemeSpec, dir: File?) {
@@ -905,6 +1428,31 @@ class SettingsFragment : Fragment() {
                 launch {
                     viewModel.installedThemes.collect {
                         headerAdapter?.currentBinding?.let { syncThemesUi(it) }
+                    }
+                }
+
+                launch {
+                    viewModel.themeManager.pendingUndo.collect { pending ->
+                        if (pending == null) {
+                            activeUndoSnackbar?.dismiss()
+                            activeUndoSnackbar = null
+                            activeUndoToken = -1L
+                        } else {
+                            val remainingMs = pending.expiresAtElapsedMs - android.os.SystemClock.elapsedRealtime()
+                            if (remainingMs > 0L) {
+                                showThemeUndoSnackbar(pending.event, remainingMs.toInt())
+                            } else {
+                                viewModel.themeManager.clearPendingUndo(pending.event.previousSnapshot.applicationToken)
+                            }
+                        }
+                    }
+                }
+
+                launch {
+                    viewModel.themeManager.themeMessages.collect { msg ->
+                        _binding?.let { b ->
+                            Snackbar.make(b.settingsRoot, msg, Snackbar.LENGTH_LONG).show()
+                        }
                     }
                 }
 
@@ -1057,10 +1605,13 @@ class SettingsFragment : Fragment() {
 
         val snappedFolderScale =
             ((prefs.folderTitleTextScale.coerceIn(0.75f, 1.50f) * 20f).roundToInt() / 20f)
-        if (kotlin.math.abs(hb.sliderFolderTitleScale.value - snappedFolderScale) > 0.01f) {
-            hb.sliderFolderTitleScale.value = snappedFolderScale
+        hb.sliderFolderTitleScale.value.let {
+            if (kotlin.math.abs(it - snappedFolderScale) > 0.01f) {
+                hb.sliderFolderTitleScale.value = snappedFolderScale
+            }
         }
         hb.tvFolderTitleScaleValue.text = "${(snappedFolderScale * 100f).roundToInt()}%"
+        hb.switchAllowWidgetOverlap.isChecked = prefs.allowWidgetOverlap
 
         when (prefs.executorPreference) {
             ExecutorPreference.AUTO -> hb.chipGroupExecutor.check(R.id.chipExecAuto)
@@ -1085,6 +1636,19 @@ class SettingsFragment : Fragment() {
             "Personalizado (${prefs.defaultCustomDelaySeconds}s)"
         } else {
             "Personalizado"
+        }
+
+        when (prefs.screenOffSuspendTiming) {
+            ScreenOffSuspendTiming.OFF -> hb.chipGroupScreenOffTiming.check(R.id.chipScreenOffOff)
+            ScreenOffSuspendTiming.IMMEDIATE -> hb.chipGroupScreenOffTiming.check(R.id.chipScreenOffImmediate)
+            ScreenOffSuspendTiming.ONE_MINUTE -> hb.chipGroupScreenOffTiming.check(R.id.chipScreenOff1Min)
+            ScreenOffSuspendTiming.FIVE_MINUTES -> hb.chipGroupScreenOffTiming.check(R.id.chipScreenOff5Min)
+            ScreenOffSuspendTiming.CUSTOM -> hb.chipGroupScreenOffTiming.check(R.id.chipScreenOffCustom)
+        }
+        hb.chipScreenOffCustom.text = if (prefs.screenOffSuspendTiming == ScreenOffSuspendTiming.CUSTOM) {
+            getString(R.string.settings_screen_off_custom_secs, prefs.screenOffCustomDelaySeconds)
+        } else {
+            getString(R.string.settings_screen_off_custom)
         }
         isBindingPrefs = false
     }
@@ -1329,22 +1893,29 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun promptCustomSecondsDialog(initialSeconds: Int, onSaved: (Int) -> Unit) {
+    private fun promptCustomSecondsDialog(
+        initialSeconds: Int,
+        minSeconds: Int = 5,
+        maxSeconds: Int = 86400,
+        title: String = "Tiempo personalizado (segundos)",
+        onSaved: (Int) -> Unit
+    ) {
         val ctx = context ?: return
         val input = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(initialSeconds.toString())
-            hint = "Segundos (mín. 5)"
+            hint = "Segundos ($minSeconds–$maxSeconds)"
         }
         val container = LinearLayout(ctx).apply {
             setPadding(48, 20, 48, 8)
             addView(input)
         }
         MaterialAlertDialogBuilder(ctx)
-            .setTitle("Tiempo personalizado (segundos)")
+            .setTitle(title)
             .setView(container)
             .setPositiveButton(R.string.save) { _, _ ->
-                val secs = input.text.toString().toIntOrNull()?.coerceIn(5, 86400) ?: initialSeconds
+                val secs = input.text.toString().toIntOrNull()?.coerceIn(minSeconds, maxSeconds)
+                    ?: initialSeconds.coerceIn(minSeconds, maxSeconds)
                 onSaved(secs)
             }
             .setNegativeButton(R.string.cancel, null)

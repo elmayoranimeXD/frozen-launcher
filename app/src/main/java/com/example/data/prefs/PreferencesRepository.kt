@@ -31,6 +31,8 @@ class PreferencesRepository(private val context: Context) {
         val SUSPEND_METHOD = stringPreferencesKey("suspend_command_method")
         val DEFAULT_TIMING = intPreferencesKey("default_suspend_timing")
         val DEFAULT_CUSTOM_SECONDS = intPreferencesKey("default_custom_delay_seconds")
+        val SCREEN_OFF_TIMING = intPreferencesKey("screen_off_suspend_timing")
+        val SCREEN_OFF_CUSTOM_SECONDS = intPreferencesKey("screen_off_custom_delay_seconds")
         val ALLOW_SYSTEM_APPS = booleanPreferencesKey("allow_system_apps_suspend")
         val ACTIVE_THEME_ID = stringPreferencesKey("active_theme_id")
         val DESKTOP_TEXT_SCALE = floatPreferencesKey("desktop_text_scale")
@@ -41,6 +43,7 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_FOLDER_SPAN_X = intPreferencesKey("default_folder_span_x")
         val DEFAULT_FOLDER_SPAN_Y = intPreferencesKey("default_folder_span_y")
         val FOLDER_TITLE_TEXT_SCALE = floatPreferencesKey("folder_title_text_scale")
+        val ALLOW_WIDGET_OVERLAP = booleanPreferencesKey("allow_widget_overlap")
         val DAILY_FREED_RAM_DATE = stringPreferencesKey("daily_freed_ram_date")
         val DAILY_FREED_RAM_KB = longPreferencesKey("daily_freed_ram_kb")
     }
@@ -49,32 +52,37 @@ class PreferencesRepository(private val context: Context) {
         .catch { e ->
             if (e is IOException) emit(emptyPreferences()) else throw e
         }
-        .map { prefs ->
-            val rawSpanX = (prefs[Keys.DEFAULT_FOLDER_SPAN_X] ?: 1).coerceIn(1, 2)
-            val rawSpanY = (prefs[Keys.DEFAULT_FOLDER_SPAN_Y] ?: 1).coerceIn(1, 2)
-            val safeSpanY = if (rawSpanX == 1 && rawSpanY > 1) 1 else rawSpanY
-            FrostPreferences(
-                themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
-                blurEnabled = prefs[Keys.BLUR_ENABLED] ?: true,
-                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-                executorPreference = ExecutorPreference.fromKey(prefs[Keys.EXECUTOR_PREF]),
-                suspendCommandMethod = SuspendCommandMethod.fromKey(prefs[Keys.SUSPEND_METHOD]),
-                defaultSuspendTiming = DefaultSuspendTiming.fromCode(prefs[Keys.DEFAULT_TIMING] ?: 2),
-                defaultCustomDelaySeconds = (prefs[Keys.DEFAULT_CUSTOM_SECONDS] ?: 120).coerceIn(5, 86400),
-                allowSystemAppsInSuspendList = prefs[Keys.ALLOW_SYSTEM_APPS] ?: false,
-                activeThemeId = prefs[Keys.ACTIVE_THEME_ID]?.takeIf { it.isNotBlank() } ?: "frost_light_default",
-                desktopTextScale = (prefs[Keys.DESKTOP_TEXT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.50f),
-                performanceProfile = PerformanceProfile.fromKey(prefs[Keys.PERFORMANCE_PROFILE]),
-                desktopColumns = (prefs[Keys.DESKTOP_COLUMNS] ?: 4).coerceIn(3, 6),
-                desktopRows = (prefs[Keys.DESKTOP_ROWS] ?: 6).coerceIn(4, 8),
-                desktopGridMigrated = prefs[Keys.DESKTOP_GRID_MIGRATED] ?: false,
-                defaultFolderSpanX = rawSpanX,
-                defaultFolderSpanY = safeSpanY,
-                folderTitleTextScale = (prefs[Keys.FOLDER_TITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.50f),
-                dailyFreedRamDate = prefs[Keys.DAILY_FREED_RAM_DATE].orEmpty(),
-                dailyFreedRamKb = (prefs[Keys.DAILY_FREED_RAM_KB] ?: 0L).coerceAtLeast(0L)
-            )
-        }
+        .map(::mapPreferences)
+
+    private fun mapPreferences(prefs: Preferences): FrostPreferences {
+        val rawSpanX = (prefs[Keys.DEFAULT_FOLDER_SPAN_X] ?: 1).coerceIn(1, 2)
+        val rawSpanY = (prefs[Keys.DEFAULT_FOLDER_SPAN_Y] ?: 1).coerceIn(1, 2)
+        val safeSpanY = if (rawSpanX == 1 && rawSpanY > 1) 1 else rawSpanY
+        return FrostPreferences(
+            themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
+            blurEnabled = prefs[Keys.BLUR_ENABLED] ?: true,
+            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+            executorPreference = ExecutorPreference.fromKey(prefs[Keys.EXECUTOR_PREF]),
+            suspendCommandMethod = SuspendCommandMethod.fromKey(prefs[Keys.SUSPEND_METHOD]),
+            defaultSuspendTiming = DefaultSuspendTiming.fromCode(prefs[Keys.DEFAULT_TIMING] ?: 2),
+            defaultCustomDelaySeconds = (prefs[Keys.DEFAULT_CUSTOM_SECONDS] ?: 120).coerceIn(5, 86400),
+            screenOffSuspendTiming = ScreenOffSuspendTiming.fromCode(prefs[Keys.SCREEN_OFF_TIMING] ?: 0),
+            screenOffCustomDelaySeconds = (prefs[Keys.SCREEN_OFF_CUSTOM_SECONDS] ?: 60).coerceIn(10, 3600),
+            allowSystemAppsInSuspendList = prefs[Keys.ALLOW_SYSTEM_APPS] ?: false,
+            activeThemeId = prefs[Keys.ACTIVE_THEME_ID]?.takeIf { it.isNotBlank() } ?: "frost_light_default",
+            desktopTextScale = (prefs[Keys.DESKTOP_TEXT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.50f),
+            performanceProfile = PerformanceProfile.fromKey(prefs[Keys.PERFORMANCE_PROFILE]),
+            desktopColumns = (prefs[Keys.DESKTOP_COLUMNS] ?: 4).coerceIn(3, 6),
+            desktopRows = (prefs[Keys.DESKTOP_ROWS] ?: 6).coerceIn(4, 8),
+            desktopGridMigrated = prefs[Keys.DESKTOP_GRID_MIGRATED] ?: false,
+            defaultFolderSpanX = rawSpanX,
+            defaultFolderSpanY = safeSpanY,
+            folderTitleTextScale = (prefs[Keys.FOLDER_TITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.50f),
+            allowWidgetOverlap = prefs[Keys.ALLOW_WIDGET_OVERLAP] ?: false,
+            dailyFreedRamDate = prefs[Keys.DAILY_FREED_RAM_DATE].orEmpty(),
+            dailyFreedRamKb = (prefs[Keys.DAILY_FREED_RAM_KB] ?: 0L).coerceAtLeast(0L)
+        )
+    }
 
     suspend fun getSnapshot(): FrostPreferences = preferencesFlow.first()
 
@@ -108,6 +116,22 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setScreenOffSuspendTiming(timing: ScreenOffSuspendTiming) {
+        context.frostDataStore.edit { it[Keys.SCREEN_OFF_TIMING] = timing.code }
+    }
+
+    suspend fun setScreenOffCustomDelaySeconds(seconds: Int) {
+        context.frostDataStore.edit {
+            it[Keys.SCREEN_OFF_CUSTOM_SECONDS] = seconds.coerceIn(10, 3600)
+        }
+    }
+
+    suspend fun setAllowWidgetOverlap(allowed: Boolean) {
+        context.frostDataStore.edit {
+            it[Keys.ALLOW_WIDGET_OVERLAP] = allowed
+        }
+    }
+
     suspend fun setAllowSystemAppsInSuspendList(allowed: Boolean) {
         context.frostDataStore.edit { it[Keys.ALLOW_SYSTEM_APPS] = allowed }
     }
@@ -116,6 +140,23 @@ class PreferencesRepository(private val context: Context) {
         context.frostDataStore.edit {
             it[Keys.ACTIVE_THEME_ID] = themeId.ifBlank { "frost_light_default" }
         }
+    }
+
+    suspend fun applyThemePreferencesBatch(
+        themeId: String,
+        themeMode: ThemeMode,
+        textScale: Float,
+        performanceProfile: PerformanceProfile,
+        blurEnabled: Boolean
+    ): FrostPreferences {
+        val updated = context.frostDataStore.edit {
+            it[Keys.ACTIVE_THEME_ID] = themeId.ifBlank { "frost_light_default" }
+            it[Keys.THEME_MODE] = themeMode.key
+            it[Keys.DESKTOP_TEXT_SCALE] = textScale.coerceIn(0.75f, 1.50f)
+            it[Keys.PERFORMANCE_PROFILE] = performanceProfile.key
+            it[Keys.BLUR_ENABLED] = blurEnabled
+        }
+        return mapPreferences(updated)
     }
 
     suspend fun setDesktopTextScale(scale: Float) {

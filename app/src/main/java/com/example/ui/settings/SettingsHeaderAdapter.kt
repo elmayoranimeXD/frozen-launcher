@@ -126,7 +126,15 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
         binding.etSuspendSearch.setHintTextColor(theme.textSecondaryColor)
         binding.etSuspendSearch.typeface = regularTf
 
-        listOf(binding.switchBlur, binding.switchHaptics, binding.switchAllowSystemApps).forEach { sw ->
+        binding.tvScreenOffTimingLabel.setTextColor(theme.textColor)
+        binding.tvScreenOffTimingLabel.typeface = regularTf
+
+        listOf(
+            binding.switchBlur,
+            binding.switchHaptics,
+            binding.switchAllowWidgetOverlap,
+            binding.switchAllowSystemApps
+        ).forEach { sw ->
             sw.setTextColor(theme.textColor)
             sw.typeface = regularTf
         }

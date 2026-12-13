@@ -12,6 +12,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.graphics.ColorUtils
 import com.example.cache.AppIconCache
+import com.example.data.db.AppEntryEntity
 import com.example.monitor.SystemTelemetrySnapshot
 import com.example.theme.ResolvedFrostTheme
 import kotlin.math.hypot
@@ -144,7 +145,7 @@ class DesktopGridPageView @JvmOverloads constructor(
     }
 
     fun tileViewAtCell(col: Int, row: Int): DesktopTileView? {
-        for (i in 0 until childCount) {
+        for (i in childCount - 1 downTo 0) {
             val child = getChildAt(i) as? DesktopTileView ?: continue
             val lp = child.layoutParams as? LayoutParams ?: continue
             val sx = lp.spanX.coerceAtLeast(1)
@@ -159,7 +160,7 @@ class DesktopGridPageView @JvmOverloads constructor(
     }
 
     fun widgetViewAtCell(col: Int, row: Int): DesktopWidgetView? {
-        for (i in 0 until childCount) {
+        for (i in childCount - 1 downTo 0) {
             val child = getChildAt(i) as? DesktopWidgetView ?: continue
             val lp = child.layoutParams as? LayoutParams ?: continue
             val sx = lp.spanX.coerceAtLeast(1)
@@ -206,18 +207,35 @@ class DesktopGridPageView @JvmOverloads constructor(
         }
     }
 
-    fun notifyIconsReady(readyPackages: Set<String>, iconCache: AppIconCache, theme: ResolvedFrostTheme) {
+    fun notifyIconsReady(
+        readyPackages: Set<String>,
+        iconCache: AppIconCache,
+        theme: ResolvedFrostTheme,
+        appsByPkg: Map<String, AppEntryEntity> = emptyMap()
+    ) {
         if (readyPackages.isEmpty()) return
         for (i in 0 until childCount) {
-            val child = getChildAt(i) as? DesktopTileView ?: continue
-            val tile = child.boundTile ?: continue
-            val touches = when (tile) {
-                is DesktopTileModel.AppTile -> readyPackages.contains(tile.app.packageName)
-                is DesktopTileModel.FolderTile -> tile.apps.take(9).any { readyPackages.contains(it.packageName) }
-                is DesktopTileModel.WidgetTile -> false
-            }
-            if (touches) {
-                child.refreshIconOnly(iconCache, theme)
+            val view = getChildAt(i)
+            when (view) {
+                is DesktopTileView -> {
+                    val tile = view.boundTile ?: continue
+                    val touches = when (tile) {
+                        is DesktopTileModel.AppTile -> readyPackages.contains(tile.app.packageName)
+                        is DesktopTileModel.FolderTile -> tile.apps.take(9).any { readyPackages.contains(it.packageName) }
+                        is DesktopTileModel.WidgetTile -> false
+                    }
+                    if (touches) {
+                        view.refreshIconOnly(iconCache, theme)
+                    }
+                }
+                is DesktopWidgetView -> {
+                    val tile = view.boundTile ?: continue
+                    if (tile.widgetType == DesktopWidgetType.APP_BAR &&
+                        tile.config.appBarPackages.any { readyPackages.contains(it) }
+                    ) {
+                        view.refreshAppBarIcons(iconCache, appsByPkg)
+                    }
+                }
             }
         }
     }

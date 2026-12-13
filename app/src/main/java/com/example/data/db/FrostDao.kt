@@ -201,10 +201,10 @@ interface FrostDao {
     suspend fun clearAllPendingSuspends()
 
     // Desktop Grid Items
-    @Query("SELECT * FROM desktop_items ORDER BY page ASC, row ASC, column ASC")
+    @Query("SELECT * FROM desktop_items ORDER BY page ASC, zOrder ASC, row ASC, column ASC")
     fun observeDesktopItems(): Flow<List<DesktopItemEntity>>
 
-    @Query("SELECT * FROM desktop_items ORDER BY page ASC, row ASC, column ASC")
+    @Query("SELECT * FROM desktop_items ORDER BY page ASC, zOrder ASC, row ASC, column ASC")
     suspend fun getDesktopItemsOnce(): List<DesktopItemEntity>
 
     @Query("SELECT * FROM desktop_items WHERE id = :id LIMIT 1")
@@ -224,6 +224,9 @@ interface FrostDao {
 
     @Query("UPDATE desktop_items SET widgetConfigJson = :configJson WHERE id = :id")
     suspend fun updateDesktopWidgetConfig(id: String, configJson: String)
+
+    @Query("UPDATE desktop_items SET zOrder = :zOrder WHERE id = :id")
+    suspend fun updateDesktopItemZOrder(id: String, zOrder: Int)
 
     @Query("DELETE FROM desktop_items WHERE id = :id")
     suspend fun deleteDesktopItemById(id: String)

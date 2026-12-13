@@ -235,7 +235,8 @@ class LauncherRepository(private val dao: FrostDao) {
         cols: Int = 4,
         rows: Int = 6,
         overrideSpanX: Int? = null,
-        overrideSpanY: Int? = null
+        overrideSpanY: Int? = null,
+        allowOverlap: Boolean = false
     ): DesktopItemEntity {
         val safeCols = cols.coerceIn(3, 6)
         val safeRows = rows.coerceIn(4, 8)
@@ -252,7 +253,7 @@ class LauncherRepository(private val dao: FrostDao) {
         if (preferredCol != null && preferredRow != null && preferredPage >= 0) {
             val anchorCol = preferredCol.coerceIn(0, (safeCols - sx).coerceAtLeast(0))
             val anchorRow = preferredRow.coerceIn(0, (safeRows - sy).coerceAtLeast(0))
-            if (isRectangleFree(occupied, preferredPage, anchorCol, anchorRow, sx, sy)) {
+            if (allowOverlap || isRectangleFree(occupied, preferredPage, anchorCol, anchorRow, sx, sy)) {
                 chosen = Triple(preferredPage, anchorCol, anchorRow)
             }
         }
@@ -265,6 +266,7 @@ class LauncherRepository(private val dao: FrostDao) {
             spanY = sy
         )
 
+        val nextZ = (existing.filter { it.page == page }.maxOfOrNull { it.zOrder } ?: 0) + 1
         val item = DesktopItemEntity(
             id = DesktopItemEntity.widgetId(UUID.randomUUID().toString().take(8)),
             itemType = DesktopItemEntity.TYPE_WIDGET,
@@ -276,7 +278,8 @@ class LauncherRepository(private val dao: FrostDao) {
             spanX = sx,
             spanY = sy,
             widgetType = widgetType.key,
-            widgetConfigJson = com.example.ui.home.DesktopWidgetConfig.defaultJsonFor(widgetType)
+            widgetConfigJson = com.example.ui.home.DesktopWidgetConfig.defaultJsonFor(widgetType),
+            zOrder = nextZ
         )
         dao.upsertDesktopItem(item)
         return item
@@ -287,7 +290,8 @@ class LauncherRepository(private val dao: FrostDao) {
         newSpanX: Int,
         newSpanY: Int,
         cols: Int = 4,
-        rows: Int = 6
+        rows: Int = 6,
+        allowOverlap: Boolean = false
     ) {
         val existing = dao.getDesktopItemById(itemId) ?: return
         if (existing.itemType != DesktopItemEntity.TYPE_WIDGET) return
@@ -305,12 +309,61 @@ class LauncherRepository(private val dao: FrostDao) {
                 spanY = sy
             )
         )
-        relocateOutOfBoundsDesktopItems(safeCols, safeRows, priorityItemId = itemId)
+        if (!allowOverlap) {
+            relocateOutOfBoundsDesktopItems(safeCols, safeRows, priorityItemId = itemId, allowOverlap = false)
+        }
     }
 
     suspend fun updateDesktopWidgetConfig(itemId: String, configJson: String) {
         if (itemId.isBlank()) return
         dao.updateDesktopWidgetConfig(itemId, configJson)
+    }
+
+    suspend fun bringDesktopItemToFront(itemId: String) {
+        val item = dao.getDesktopItemById(itemId) ?: return
+        val siblings = dao.getDesktopItemsOnce().filter { it.page == item.page && it.id != itemId }
+        val maxZ = siblings.maxOfOrNull { it.zOrder } ?: 0
+        if (item.zOrder <= maxZ) {
+            dao.updateDesktopItemZOrder(itemId, maxZ + 1)
+        }
+    }
+
+    suspend fun sendDesktopItemToBack(itemId: String) {
+        val item = dao.getDesktopItemById(itemId) ?: return
+        val siblings = dao.getDesktopItemsOnce().filter { it.page == item.page && it.id != itemId }
+        val minZ = siblings.minOfOrNull { it.zOrder } ?: 0
+        if (item.zOrder >= minZ) {
+            dao.updateDesktopItemZOrder(itemId, minZ - 1)
+        }
+    }
+
+    suspend fun hasOverlappingDesktopItems(): Boolean {
+        val items = dao.getDesktopItemsOnce()
+        for (i in 0 until items.size) {
+            val a = items[i]
+            val asx = a.spanX.coerceAtLeast(1)
+            val asy = a.spanY.coerceAtLeast(1)
+            for (j in (i + 1) until items.size) {
+                val b = items[j]
+                if (a.page != b.page) continue
+                val bsx = b.spanX.coerceAtLeast(1)
+                val bsy = b.spanY.coerceAtLeast(1)
+                if (rectanglesOverlap(a.page, a.column, a.row, asx, asy, b.page, b.column, b.row, bsx, bsy)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    suspend fun resolveOverlappingDesktopItems(cols: Int, rows: Int) {
+        relocateOutOfBoundsDesktopItems(
+            cols = cols,
+            rows = rows,
+            priorityItemId = null,
+            allowOverlap = false,
+            preferZOrder = true
+        )
     }
 
     suspend fun placeAppOnDesktop(
@@ -349,7 +402,8 @@ class LauncherRepository(private val dao: FrostDao) {
         targetCol: Int,
         targetRow: Int,
         cols: Int = 4,
-        rows: Int = 6
+        rows: Int = 6,
+        allowOverlap: Boolean = false
     ) {
         val existing = dao.getDesktopItemById(itemId) ?: return
         val safeCols = cols.coerceIn(3, 6)
@@ -358,6 +412,12 @@ class LauncherRepository(private val dao: FrostDao) {
         if (targetPage < 0 || targetCol < 0 || targetRow < 0 ||
             targetCol + sx > safeCols || targetRow + sy > safeRows
         ) {
+            return
+        }
+        if (allowOverlap) {
+            dao.upsertDesktopItem(
+                existing.copy(page = targetPage, column = targetCol, row = targetRow, spanX = sx, spanY = sy)
+            )
             return
         }
         val all = dao.getDesktopItemsOnce()
@@ -605,7 +665,8 @@ class LauncherRepository(private val dao: FrostDao) {
         globalSpanX: Int,
         globalSpanY: Int,
         cols: Int,
-        rows: Int
+        rows: Int,
+        allowOverlap: Boolean = false
     ) {
         if (folderId.isBlank()) return
         val sxOverride = overrideSpanX.coerceIn(0, 2)
@@ -629,7 +690,7 @@ class LauncherRepository(private val dao: FrostDao) {
                 spanY = effectiveY
             )
         )
-        relocateOutOfBoundsDesktopItems(safeCols, safeRows, priorityItemId = desktopItem.id)
+        relocateOutOfBoundsDesktopItems(safeCols, safeRows, priorityItemId = desktopItem.id, allowOverlap = allowOverlap)
     }
 
     /**
@@ -640,7 +701,8 @@ class LauncherRepository(private val dao: FrostDao) {
         globalSpanX: Int,
         globalSpanY: Int,
         cols: Int,
-        rows: Int
+        rows: Int,
+        allowOverlap: Boolean = false
     ) {
         val safeCols = cols.coerceIn(3, 6)
         val safeRows = rows.coerceIn(4, 8)
@@ -663,7 +725,7 @@ class LauncherRepository(private val dao: FrostDao) {
         }
         if (updated.isNotEmpty()) {
             dao.upsertDesktopItems(updated)
-            relocateOutOfBoundsDesktopItems(safeCols, safeRows)
+            relocateOutOfBoundsDesktopItems(safeCols, safeRows, allowOverlap = allowOverlap)
         }
     }
 
@@ -812,25 +874,56 @@ class LauncherRepository(private val dao: FrostDao) {
     suspend fun relocateOutOfBoundsDesktopItems(
         cols: Int,
         rows: Int,
-        priorityItemId: String? = null
+        priorityItemId: String? = null,
+        allowOverlap: Boolean = false,
+        preferZOrder: Boolean = false
     ) {
         val safeCols = cols.coerceIn(3, 6)
         val safeRows = rows.coerceIn(4, 8)
         val items = dao.getDesktopItemsOnce()
         if (items.isEmpty()) return
 
-        val orderedItems = if (priorityItemId != null) {
-            val priority = items.filter { it.id == priorityItemId }
-            val rest = items.filter { it.id != priorityItemId }
-            priority + rest
-        } else {
-            // Priorizar bloques multicelda estables antes que iconos 1x1 sueltos para evitar fragmentación innecesaria
-            items.sortedWith(
-                compareByDescending<DesktopItemEntity> { it.spanX * it.spanY }
-                    .thenBy { it.page }
-                    .thenBy { it.row }
-                    .thenBy { it.column }
-            )
+        if (allowOverlap) {
+            val clamped = ArrayList<DesktopItemEntity>()
+            for (item in items) {
+                val (sx, sy) = resolveItemSpan(item, safeCols, safeRows)
+                val cc = item.column.coerceIn(0, (safeCols - sx).coerceAtLeast(0))
+                val cr = item.row.coerceIn(0, (safeRows - sy).coerceAtLeast(0))
+                val cp = item.page.coerceAtLeast(0)
+                if (sx != item.spanX || sy != item.spanY || cc != item.column || cr != item.row || cp != item.page) {
+                    clamped.add(item.copy(page = cp, column = cc, row = cr, spanX = sx, spanY = sy))
+                }
+            }
+            if (clamped.isNotEmpty()) {
+                dao.upsertDesktopItems(clamped)
+            }
+            return
+        }
+
+        val orderedItems = when {
+            priorityItemId != null -> {
+                val priority = items.filter { it.id == priorityItemId }
+                val rest = items.filter { it.id != priorityItemId }
+                priority + rest
+            }
+            preferZOrder -> {
+                items.sortedWith(
+                    compareByDescending<DesktopItemEntity> { it.zOrder }
+                        .thenByDescending { it.spanX * it.spanY }
+                        .thenBy { it.page }
+                        .thenBy { it.row }
+                        .thenBy { it.column }
+                )
+            }
+            else -> {
+                // Priorizar bloques multicelda estables antes que iconos 1x1 sueltos para evitar fragmentación innecesaria
+                items.sortedWith(
+                    compareByDescending<DesktopItemEntity> { it.spanX * it.spanY }
+                        .thenBy { it.page }
+                        .thenBy { it.row }
+                        .thenBy { it.column }
+                )
+            }
         }
 
         val occupied = HashSet<Triple<Int, Int, Int>>(orderedItems.size * 2)

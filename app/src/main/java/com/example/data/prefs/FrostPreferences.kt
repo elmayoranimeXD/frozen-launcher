@@ -48,6 +48,19 @@ enum class DefaultSuspendTiming(val code: Int, val labelEs: String) {
     }
 }
 
+enum class ScreenOffSuspendTiming(val code: Int, val labelEs: String) {
+    OFF(0, "Desactivado"),
+    IMMEDIATE(1, "Inmediato"),
+    ONE_MINUTE(2, "1 min"),
+    FIVE_MINUTES(3, "5 min"),
+    CUSTOM(4, "Personalizado");
+
+    companion object {
+        fun fromCode(code: Int): ScreenOffSuspendTiming =
+            entries.firstOrNull { it.code == code } ?: OFF
+    }
+}
+
 enum class PerformanceProfile(val key: String, val labelEs: String) {
     LIGHT("light", "Ligero"),
     BALANCED("balanced", "Equilibrado"),
@@ -67,6 +80,8 @@ data class FrostPreferences(
     val suspendCommandMethod: SuspendCommandMethod = SuspendCommandMethod.PM_DISABLE,
     val defaultSuspendTiming: DefaultSuspendTiming = DefaultSuspendTiming.FIVE_MINUTES,
     val defaultCustomDelaySeconds: Int = 120,
+    val screenOffSuspendTiming: ScreenOffSuspendTiming = ScreenOffSuspendTiming.OFF,
+    val screenOffCustomDelaySeconds: Int = 60,
     val allowSystemAppsInSuspendList: Boolean = false,
     val activeThemeId: String = "frost_light_default",
     val desktopTextScale: Float = 1.0f,
@@ -77,6 +92,7 @@ data class FrostPreferences(
     val defaultFolderSpanX: Int = 1,
     val defaultFolderSpanY: Int = 1,
     val folderTitleTextScale: Float = 1.0f,
+    val allowWidgetOverlap: Boolean = false,
     val dailyFreedRamDate: String = "",
     val dailyFreedRamKb: Long = 0L
 )

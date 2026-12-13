@@ -67,6 +67,90 @@ class FolderOverlayController(
         const val PRESET_MEDIUM_H_DP = 390
         const val PRESET_LARGE_W_DP = 380
         const val PRESET_LARGE_H_DP = 520
+
+        fun applyThemeToBinding(
+            binding: OverlayOpenFolderBinding,
+            theme: ResolvedFrostTheme,
+            activePreset: Int = FolderEntity.PRESET_MEDIUM,
+            folderTitleScale: Float = 1.0f,
+            showScrimBackground: Boolean = true
+        ) {
+            if (showScrimBackground) {
+                val scrimAlpha = (255 - theme.foldersAlpha).coerceIn(72, 178)
+                binding.root.setBackgroundColor(ColorUtils.setAlphaComponent(0xFF000000.toInt(), scrimAlpha))
+            } else {
+                binding.root.setBackgroundColor(0x00000000)
+            }
+
+            val cardAlpha = theme.foldersAlpha.coerceIn(72, 255)
+            BlurHelper.applyGlassSurface(
+                view = binding.folderOverlayCard,
+                theme = theme,
+                cornerRadiusDp = theme.floatingFolderCornerRadiusDp,
+                alpha = cardAlpha,
+                borderColor = theme.folderBorderColor,
+                borderHighlightColor = theme.glassBorderHighlightColor,
+                borderWidthDp = maxOf(theme.folderBorderWidthDp, theme.glassBorderWidthDp),
+                shadowElevationDp = 12f
+            )
+
+            binding.etOpenFolderName.setTextColor(theme.textColor)
+            binding.etOpenFolderName.setHintTextColor(theme.textSecondaryColor)
+            binding.etOpenFolderName.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+            val safeTitleScale = folderTitleScale.coerceIn(0.75f, 1.50f)
+            val titleSp = (20f * theme.textScale * safeTitleScale).coerceIn(13f, 30f)
+            binding.etOpenFolderName.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSp)
+
+            binding.tvOpenFolderSubtitle.setTextColor(theme.textSecondaryColor)
+            binding.tvOpenFolderSubtitle.typeface = theme.typeface ?: Typeface.DEFAULT
+
+            val iconTint = ColorStateList.valueOf(theme.textColor)
+            binding.btnCloseOpenFolder.imageTintList = iconTint
+            binding.btnOpenFolderCustomize.imageTintList = iconTint
+            binding.btnFolderResizeHandle.imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
+
+            binding.btnOpenFolderSort.setTextColor(theme.textColor)
+            binding.btnOpenFolderSort.iconTint = ColorStateList.valueOf(theme.accentColor)
+            binding.btnOpenFolderSort.backgroundTintList = ColorStateList.valueOf(
+                ColorUtils.setAlphaComponent(theme.accentColor, 36)
+            )
+            binding.btnOpenFolderAddIcons.setTextColor(theme.textColor)
+            binding.btnOpenFolderAddIcons.iconTint = ColorStateList.valueOf(theme.accentColor)
+            binding.btnOpenFolderAddIcons.backgroundTintList = ColorStateList.valueOf(
+                ColorUtils.setAlphaComponent(theme.accentColor, 36)
+            )
+
+            stylePresetButtons(binding, theme, activePreset)
+            binding.rvOpenFolderApps.itemAnimator = null
+        }
+
+        fun stylePresetButtons(
+            binding: OverlayOpenFolderBinding,
+            theme: ResolvedFrostTheme,
+            activePreset: Int
+        ) {
+            stylePresetButton(binding.btnFolderPresetSmall, theme, activePreset == FolderEntity.PRESET_SMALL)
+            stylePresetButton(binding.btnFolderPresetMedium, theme, activePreset == FolderEntity.PRESET_MEDIUM)
+            stylePresetButton(binding.btnFolderPresetLarge, theme, activePreset == FolderEntity.PRESET_LARGE)
+        }
+
+        private fun stylePresetButton(
+            button: MaterialButton,
+            theme: ResolvedFrostTheme,
+            selected: Boolean
+        ) {
+            if (selected) {
+                button.backgroundTintList = ColorStateList.valueOf(
+                    ColorUtils.setAlphaComponent(theme.accentColor, 48)
+                )
+                button.strokeColor = ColorStateList.valueOf(theme.accentColor)
+                button.setTextColor(theme.accentColor)
+            } else {
+                button.backgroundTintList = ColorStateList.valueOf(0x00000000)
+                button.strokeColor = ColorStateList.valueOf(theme.outlineColor)
+                button.setTextColor(theme.textColor)
+            }
+        }
     }
 
     private var theme: ResolvedFrostTheme = ResolvedFrostTheme()
@@ -454,23 +538,7 @@ class FolderOverlayController(
     }
 
     private fun updatePresetButtons(activePreset: Int) {
-        stylePresetButton(binding.btnFolderPresetSmall, activePreset == FolderEntity.PRESET_SMALL)
-        stylePresetButton(binding.btnFolderPresetMedium, activePreset == FolderEntity.PRESET_MEDIUM)
-        stylePresetButton(binding.btnFolderPresetLarge, activePreset == FolderEntity.PRESET_LARGE)
-    }
-
-    private fun stylePresetButton(button: MaterialButton, selected: Boolean) {
-        if (selected) {
-            button.backgroundTintList = ColorStateList.valueOf(
-                ColorUtils.setAlphaComponent(theme.accentColor, 48)
-            )
-            button.strokeColor = ColorStateList.valueOf(theme.accentColor)
-            button.setTextColor(theme.accentColor)
-        } else {
-            button.backgroundTintList = ColorStateList.valueOf(0x00000000)
-            button.strokeColor = ColorStateList.valueOf(theme.outlineColor)
-            button.setTextColor(theme.textColor)
-        }
+        stylePresetButtons(binding, theme, activePreset)
     }
 
     private fun showSortModePicker() {
@@ -519,42 +587,18 @@ class FolderOverlayController(
     }
 
     private fun applyTheme(t: ResolvedFrostTheme) {
-        val scrimAlpha = (255 - t.foldersAlpha).coerceIn(72, 178)
-        binding.root.setBackgroundColor(ColorUtils.setAlphaComponent(0xFF000000.toInt(), scrimAlpha))
-
-        val cardAlpha = t.foldersAlpha.coerceIn(72, 255)
-        BlurHelper.applyGlassSurface(
-            view = binding.folderOverlayCard,
+        val activePreset = currentFolder?.folder?.sizePreset ?: FolderEntity.PRESET_MEDIUM
+        val folderScale = currentFolder?.folder?.titleScaleOverride
+            ?.takeIf { it > 0f }
+            ?.coerceIn(0.75f, 1.50f)
+            ?: globalFolderTitleScale
+        applyThemeToBinding(
+            binding = binding,
             theme = t,
-            cornerRadiusDp = t.floatingFolderCornerRadiusDp,
-            alpha = cardAlpha,
-            borderColor = t.folderBorderColor,
-            borderHighlightColor = t.glassBorderHighlightColor,
-            borderWidthDp = maxOf(t.folderBorderWidthDp, t.glassBorderWidthDp),
-            shadowElevationDp = 12f
+            activePreset = activePreset,
+            folderTitleScale = folderScale,
+            showScrimBackground = true
         )
-
-        binding.etOpenFolderName.setTextColor(t.textColor)
-        binding.etOpenFolderName.setHintTextColor(t.textSecondaryColor)
-        binding.etOpenFolderName.typeface = t.typeface ?: Typeface.DEFAULT_BOLD
-        applyFolderTitleScale()
-
-        binding.tvOpenFolderSubtitle.setTextColor(t.textSecondaryColor)
-        binding.tvOpenFolderSubtitle.typeface = t.typeface ?: Typeface.DEFAULT
-
-        val iconTint = ColorStateList.valueOf(t.textColor)
-        binding.btnCloseOpenFolder.imageTintList = iconTint
-        binding.btnOpenFolderCustomize.imageTintList = iconTint
-        binding.btnFolderResizeHandle.imageTintList = ColorStateList.valueOf(t.textSecondaryColor)
-
-        binding.btnOpenFolderSort.setTextColor(t.textColor)
-        binding.btnOpenFolderSort.iconTint = ColorStateList.valueOf(t.accentColor)
-        binding.btnOpenFolderSort.backgroundTintList = ColorStateList.valueOf(
-            ColorUtils.setAlphaComponent(t.accentColor, 36)
-        )
-
-        currentFolder?.folder?.let { updatePresetButtons(it.sizePreset) }
-        binding.rvOpenFolderApps.itemAnimator = null
     }
 
     private fun animateOpen() {

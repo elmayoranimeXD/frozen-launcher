@@ -5,23 +5,31 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextClock
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import com.example.R
+import com.example.cache.AppIconCache
+import com.example.data.db.AppEntryEntity
 import com.example.databinding.ViewDesktopWidgetBinding
 import com.example.monitor.SystemTelemetrySnapshot
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.GlassCardDrawable
 import com.example.ui.util.MarkdownSpannableParser
 import kotlin.math.roundToInt
 
@@ -43,12 +51,16 @@ class DesktopWidgetView @JvmOverloads constructor(
 
     var onWidgetResizeCommitted: ((widgetId: String, newSpanX: Int, newSpanY: Int) -> Unit)? = null
     var onResizeModeExited: ((widgetId: String) -> Unit)? = null
+    var onAppBarAppClick: ((AppEntryEntity, View) -> Unit)? = null
+    var onAppBarAddClick: ((DesktopTileModel.WidgetTile) -> Unit)? = null
 
     private var activeType: DesktopWidgetType? = null
     private var currentTheme: ResolvedFrostTheme = ResolvedFrostTheme()
     private var gridColumns: Int = 4
     private var gridRows: Int = 6
     private var isResizeMode: Boolean = false
+    private var boundIconCache: AppIconCache? = null
+    private var boundAppsByPkg: Map<String, AppEntryEntity> = emptyMap()
 
     // Vistas cacheadas por tipo para evitar re-inflar al reciclar o actualizar cada 10 s
     private var clockRoot: View? = null
@@ -70,6 +82,21 @@ class DesktopWidgetView @JvmOverloads constructor(
     private var pbPerfRam: ProgressBar? = null
     private var tvPerfFreedLabel: TextView? = null
     private var tvPerfFreedValue: TextView? = null
+
+    private var appBarRoot: View? = null
+    private var appBarRows: LinearLayout? = null
+    private var appBarRow1: LinearLayout? = null
+    private var appBarRow2: LinearLayout? = null
+    private var appBarEmptyBtn: View? = null
+    private var ivAppBarEmptyAdd: ImageView? = null
+    private var tvAppBarEmptyLabel: TextView? = null
+    private val appBarSlots = ArrayList<AppBarSlotViews>(DesktopWidgetConfig.MAX_APP_BAR_APPS)
+    private var appBarAddSlot: FrameLayout? = null
+    private var appBarAddIcon: ImageView? = null
+
+    private val suspendedFilter = ColorMatrixColorFilter(
+        ColorMatrix().apply { setSaturation(0.18f) }
+    )
 
     private var lastRenderedMarkdown: String? = null
     private var lastRenderedTextColor: Int = 0
@@ -94,17 +121,31 @@ class DesktopWidgetView @JvmOverloads constructor(
         columns: Int,
         rows: Int,
         telemetry: SystemTelemetrySnapshot,
-        resizeModeActive: Boolean
+        resizeModeActive: Boolean,
+        iconCache: AppIconCache? = null,
+        appsByPkg: Map<String, AppEntryEntity> = emptyMap()
     ) {
         boundTile = tile
         currentTheme = theme
         gridColumns = columns.coerceIn(3, 6)
         gridRows = rows.coerceIn(4, 8)
+        boundIconCache = iconCache
+        boundAppsByPkg = appsByPkg
 
         ensureContentForType(tile.widgetType)
-        applyGlassTheme(theme)
-        bindWidgetContent(tile, theme, telemetry)
+        applyGlassTheme(theme, tile.widgetType)
+        bindWidgetContent(tile, theme, telemetry, iconCache, appsByPkg)
         setResizeMode(resizeModeActive)
+    }
+
+    fun refreshAppBarIcons(iconCache: AppIconCache, appsByPkg: Map<String, AppEntryEntity>) {
+        val tile = boundTile ?: return
+        if (tile.widgetType != DesktopWidgetType.APP_BAR) return
+        boundIconCache = iconCache
+        if (appsByPkg.isNotEmpty()) {
+            boundAppsByPkg = appsByPkg
+        }
+        bindAppBarContent(tile, currentTheme, iconCache, boundAppsByPkg)
     }
 
     fun updateTelemetry(telemetry: SystemTelemetrySnapshot) {
@@ -116,7 +157,8 @@ class DesktopWidgetView @JvmOverloads constructor(
                 tvClockTime?.refreshTime()
                 tvClockDate?.refreshTime()
             }
-            DesktopWidgetType.NOTES -> Unit
+            DesktopWidgetType.NOTES,
+            DesktopWidgetType.APP_BAR -> Unit
         }
     }
 
@@ -131,12 +173,28 @@ class DesktopWidgetView @JvmOverloads constructor(
 
     fun unbind() {
         boundTile = null
+        boundIconCache = null
+        boundAppsByPkg = emptyMap()
         isResizeMode = false
         binding.widgetResizeOverlay.visibility = View.GONE
+        for (slot in appBarSlots) {
+            slot.container.animate().cancel()
+            slot.container.scaleX = 1f
+            slot.container.scaleY = 1f
+            slot.container.setOnClickListener(null)
+            slot.container.setOnLongClickListener(null)
+            slot.iconView.setImageDrawable(null)
+        }
+        appBarAddSlot?.setOnClickListener(null)
+        appBarAddSlot?.setOnLongClickListener(null)
+        appBarEmptyBtn?.setOnClickListener(null)
+        appBarEmptyBtn?.setOnLongClickListener(null)
         setOnClickListener(null)
         setOnLongClickListener(null)
         onWidgetResizeCommitted = null
         onResizeModeExited = null
+        onAppBarAppClick = null
+        onAppBarAddClick = null
     }
 
     fun renderDragGhostBitmap(widthPx: Int, heightPx: Int): Bitmap {
@@ -195,18 +253,43 @@ class DesktopWidgetView @JvmOverloads constructor(
                 }
                 binding.widgetContentSlot.addView(root)
             }
+            DesktopWidgetType.APP_BAR -> {
+                val root = appBarRoot ?: inflater.inflate(R.layout.widget_app_bar, binding.widgetContentSlot, false).also {
+                    appBarRoot = it
+                    appBarRows = it.findViewById(R.id.widgetAppBarRows)
+                    appBarRow1 = it.findViewById(R.id.widgetAppBarRow1)
+                    appBarRow2 = it.findViewById(R.id.widgetAppBarRow2)
+                    appBarEmptyBtn = it.findViewById(R.id.widgetAppBarEmptyBtn)
+                    ivAppBarEmptyAdd = it.findViewById(R.id.ivAppBarEmptyAdd)
+                    tvAppBarEmptyLabel = it.findViewById(R.id.tvAppBarEmptyLabel)
+                }
+                binding.widgetContentSlot.addView(root)
+            }
         }
     }
 
-    private fun applyGlassTheme(theme: ResolvedFrostTheme) {
+    private fun applyGlassTheme(theme: ResolvedFrostTheme, widgetType: DesktopWidgetType) {
         val alpha = theme.widgetsAlpha.coerceIn(72, 255)
-        BlurHelper.applyGlassSurface(
-            view = binding.widgetGlassCard,
-            theme = theme,
-            cornerRadiusDp = theme.widgetCornerRadiusDp,
-            alpha = alpha,
-            shadowElevationDp = 7f
-        )
+        if (widgetType == DesktopWidgetType.APP_BAR) {
+            val hPad = dp(8)
+            val vPad = dp(6)
+            binding.widgetGlassCard.setPadding(hPad, vPad, hPad, vPad)
+            BlurHelper.applyBlueLiquidGlassSurface(
+                view = binding.widgetGlassCard,
+                theme = theme,
+                cornerRadiusDp = theme.appBarCornerRadiusDp
+            )
+        } else {
+            val pad = dp(12)
+            binding.widgetGlassCard.setPadding(pad, pad, pad, pad)
+            BlurHelper.applyGlassSurface(
+                view = binding.widgetGlassCard,
+                theme = theme,
+                cornerRadiusDp = theme.widgetCornerRadiusDp,
+                alpha = alpha,
+                shadowElevationDp = 7f
+            )
+        }
 
         val textTint = ColorStateList.valueOf(theme.textColor)
         binding.btnWidgetResizeHandle.imageTintList = ColorStateList.valueOf(theme.accentColor)
@@ -224,7 +307,9 @@ class DesktopWidgetView @JvmOverloads constructor(
     private fun bindWidgetContent(
         tile: DesktopTileModel.WidgetTile,
         theme: ResolvedFrostTheme,
-        telemetry: SystemTelemetrySnapshot
+        telemetry: SystemTelemetrySnapshot,
+        iconCache: AppIconCache?,
+        appsByPkg: Map<String, AppEntryEntity>
     ) {
         val baseFace = theme.typeface ?: Typeface.DEFAULT
         val boldFace = theme.typeface ?: Typeface.DEFAULT_BOLD
@@ -331,8 +416,221 @@ class DesktopWidgetView @JvmOverloads constructor(
                 }
                 bindPerformanceValues(telemetry, theme)
             }
+            DesktopWidgetType.APP_BAR -> {
+                bindAppBarContent(tile, theme, iconCache, appsByPkg)
+            }
         }
     }
+
+    private fun bindAppBarContent(
+        tile: DesktopTileModel.WidgetTile,
+        theme: ResolvedFrostTheme,
+        iconCache: AppIconCache?,
+        appsByPkg: Map<String, AppEntryEntity>
+    ) {
+        val rowsContainer = appBarRows ?: return
+        val row1 = appBarRow1 ?: return
+        val row2 = appBarRow2 ?: return
+        val emptyBtn = appBarEmptyBtn ?: return
+
+        val resolvedApps = tile.config.appBarPackages
+            .mapNotNull { appsByPkg[it] }
+            .take(DesktopWidgetConfig.MAX_APP_BAR_APPS)
+
+        if (resolvedApps.isEmpty()) {
+            rowsContainer.visibility = View.GONE
+            emptyBtn.visibility = View.VISIBLE
+            ivAppBarEmptyAdd?.imageTintList = ColorStateList.valueOf(theme.accentColor)
+            tvAppBarEmptyLabel?.apply {
+                setTextColor(theme.textColor)
+                typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+            }
+            emptyBtn.setOnClickListener {
+                if (isResizeMode) return@setOnClickListener
+                onAppBarAddClick?.invoke(tile)
+            }
+            emptyBtn.setOnLongClickListener {
+                this@DesktopWidgetView.performLongClick()
+            }
+            return
+        }
+
+        emptyBtn.visibility = View.GONE
+        rowsContainer.visibility = View.VISIBLE
+        row1.removeAllViews()
+        row2.removeAllViews()
+
+        val showAddSlot = resolvedApps.size < DesktopWidgetConfig.MAX_APP_BAR_APPS &&
+            !(tile.spanX <= 2 && tile.spanY == 1 && resolvedApps.size >= 3)
+        val totalSlots = resolvedApps.size + if (showAddSlot) 1 else 0
+        val useTwoRows = tile.spanY >= 2 && totalSlots > 4
+        val perRowCount = if (useTwoRows) (totalSlots + 1) / 2 else totalSlots
+        val iconSizeDp = when {
+            perRowCount <= 4 -> 40
+            perRowCount <= 6 -> 34
+            else -> 30
+        }
+        val iconSizePx = dp(iconSizeDp)
+        val badgeSizePx = dp((iconSizeDp * 0.36f).roundToInt().coerceIn(12, 16))
+        row2.visibility = if (useTwoRows) View.VISIBLE else View.GONE
+
+        while (appBarSlots.size < resolvedApps.size) {
+            appBarSlots.add(createAppBarSlot())
+        }
+
+        val slotViews = ArrayList<View>(totalSlots)
+        resolvedApps.forEachIndexed { idx, entry ->
+            val slot = appBarSlots[idx]
+            val iconLp = (slot.iconView.layoutParams as FrameLayout.LayoutParams).apply {
+                width = iconSizePx
+                height = iconSizePx
+                gravity = Gravity.CENTER
+            }
+            slot.iconView.layoutParams = iconLp
+
+            val badgeLp = (slot.badgeView.layoutParams as FrameLayout.LayoutParams).apply {
+                width = badgeSizePx
+                height = badgeSizePx
+                gravity = Gravity.BOTTOM or Gravity.END
+                val offset = (iconSizePx * 0.12f).toInt()
+                rightMargin = offset
+                bottomMargin = offset
+            }
+            slot.badgeView.layoutParams = badgeLp
+            slot.badgeView.imageTintList = ColorStateList.valueOf(theme.accentColor)
+
+            if (entry.isSuspended) {
+                slot.iconView.colorFilter = suspendedFilter
+                slot.iconView.alpha = 0.62f
+                slot.badgeView.visibility = View.VISIBLE
+                slot.container.contentDescription = "${entry.label}, congelada"
+            } else {
+                slot.iconView.clearColorFilter()
+                slot.iconView.alpha = 1.0f
+                slot.badgeView.visibility = View.GONE
+                slot.container.contentDescription = entry.label
+            }
+
+            if (iconCache != null) {
+                iconCache.applyIconCornerOutline(slot.iconView, theme.iconCornerRadiusDp)
+                iconCache.bindIcon(slot.iconView, entry.packageName)
+            }
+
+            slot.container.setOnClickListener { v ->
+                if (isResizeMode) return@setOnClickListener
+                v.animate().cancel()
+                v.scaleX = 0.92f
+                v.scaleY = 0.92f
+                v.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(110L)
+                    .start()
+                onAppBarAppClick?.invoke(entry, slot.iconView)
+            }
+            slot.container.setOnLongClickListener {
+                this@DesktopWidgetView.performLongClick()
+            }
+            slotViews.add(slot.container)
+        }
+
+        if (showAddSlot) {
+            val addSlot = ensureAppBarAddSlot(iconSizePx, theme)
+            addSlot.setOnClickListener {
+                if (isResizeMode) return@setOnClickListener
+                onAppBarAddClick?.invoke(tile)
+            }
+            addSlot.setOnLongClickListener {
+                this@DesktopWidgetView.performLongClick()
+            }
+            slotViews.add(addSlot)
+        }
+
+        val splitAt = if (useTwoRows) (slotViews.size + 1) / 2 else slotViews.size
+        slotViews.forEachIndexed { idx, slotView ->
+            val targetRow = if (idx < splitAt) row1 else row2
+            targetRow.addView(
+                slotView,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            )
+        }
+    }
+
+    private fun createAppBarSlot(): AppBarSlotViews {
+        val container = FrameLayout(context).apply {
+            isClickable = true
+            isFocusable = true
+            isLongClickable = true
+            clipChildren = false
+            clipToPadding = false
+            val outValue = TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
+                foreground = ContextCompat.getDrawable(context, outValue.resourceId)
+            }
+        }
+        val icon = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val badge = ImageView(context).apply {
+            setImageResource(R.drawable.ic_frost_snowflake)
+            setBackgroundResource(R.drawable.bg_suspended_badge)
+            val pad = dp(2)
+            setPadding(pad, pad, pad, pad)
+            visibility = View.GONE
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        container.addView(icon, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+        container.addView(badge, FrameLayout.LayoutParams(dp(14), dp(14), Gravity.BOTTOM or Gravity.END))
+        return AppBarSlotViews(container, icon, badge)
+    }
+
+    private fun ensureAppBarAddSlot(iconSizePx: Int, theme: ResolvedFrostTheme): FrameLayout {
+        val existing = appBarAddSlot
+        val iconView = appBarAddIcon ?: ImageView(context).apply {
+            setImageResource(R.drawable.ic_add)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            appBarAddIcon = this
+        }
+        val container = existing ?: FrameLayout(context).apply {
+            isClickable = true
+            isFocusable = true
+            isLongClickable = true
+            contentDescription = context.getString(R.string.widget_app_bar_add_app)
+            val outValue = TypedValue()
+            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
+                foreground = ContextCompat.getDrawable(context, outValue.resourceId)
+            }
+            addView(iconView, FrameLayout.LayoutParams(iconSizePx, iconSizePx, Gravity.CENTER))
+            appBarAddSlot = this
+        }
+
+        val size = (iconSizePx * 0.88f).toInt().coerceAtLeast(dp(26))
+        val pad = (size * 0.22f).toInt().coerceAtLeast(dp(5))
+        iconView.layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
+        iconView.setPadding(pad, pad, pad, pad)
+        iconView.imageTintList = ColorStateList.valueOf(theme.textColor)
+        iconView.background = GlassCardDrawable(
+            surfaceColor = ColorUtils.setAlphaComponent(theme.accentColor, 255),
+            alpha = 72,
+            cornerRadiusPx = size / 2f,
+            borderWidthPx = 1f * resources.displayMetrics.density,
+            borderColor = ColorUtils.setAlphaComponent(0xFFD6EEFF.toInt(), 110),
+            borderHighlightColor = ColorUtils.setAlphaComponent(0xFFFFFFFF.toInt(), 165),
+            glowStrength = 0.35f,
+            isDark = theme.isDark
+        )
+        return container
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private data class AppBarSlotViews(
+        val container: FrameLayout,
+        val iconView: ImageView,
+        val badgeView: ImageView
+    )
 
     private fun bindPerformanceValues(snapshot: SystemTelemetrySnapshot, theme: ResolvedFrostTheme) {
         tvPerfBattery?.text = snapshot.battery.formatPercentAndState()

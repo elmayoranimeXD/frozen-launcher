@@ -6,4 +6,7 @@
     <files-path
         name="internal_logs"
         path="logs/" />
+    <cache-path
+        name="shared_themes"
+        path="shared_themes/" />
 </paths>

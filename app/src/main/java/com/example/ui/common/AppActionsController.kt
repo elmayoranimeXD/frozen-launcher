@@ -173,7 +173,13 @@ class AppActionsController(
             .start()
     }
 
-    fun showContextMenu(entry: AppEntryEntity, view: View, hapticsEnabled: Boolean) {
+    fun showContextMenu(
+        entry: AppEntryEntity,
+        view: View,
+        hapticsEnabled: Boolean,
+        onBringToFront: (() -> Unit)? = null,
+        onSendToBack: (() -> Unit)? = null
+    ) {
         HapticHelper.longPress(view, hapticsEnabled)
         activeBottomSheet?.dismiss()
 
@@ -210,6 +216,8 @@ class AppActionsController(
             binding.actionToggleDesktop,
             binding.actionMoveFolder,
             binding.actionAutoSuspendToggle,
+            binding.actionBringToFront,
+            binding.actionSendToBack,
             binding.actionAppInfo,
             binding.actionUninstall
         ).forEach { btn ->
@@ -337,6 +345,26 @@ class AppActionsController(
                 }
                 Snackbar.make(snackbarAnchor, msg, Snackbar.LENGTH_SHORT).show()
             }
+        }
+
+        if (onBringToFront != null) {
+            binding.actionBringToFront.visibility = View.VISIBLE
+            binding.actionBringToFront.setOnClickListener {
+                sheet.dismiss()
+                onBringToFront()
+            }
+        } else {
+            binding.actionBringToFront.visibility = View.GONE
+        }
+
+        if (onSendToBack != null) {
+            binding.actionSendToBack.visibility = View.VISIBLE
+            binding.actionSendToBack.setOnClickListener {
+                sheet.dismiss()
+                onSendToBack()
+            }
+        } else {
+            binding.actionSendToBack.visibility = View.GONE
         }
 
         binding.actionAppInfo.setOnClickListener {

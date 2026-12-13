@@ -290,37 +290,47 @@ class ExampleRobolectricTest {
     @Test
     fun `trampoline forwards to MainActivity HOME and finishes immediately`() {
         val controller = Robolectric.buildActivity(LauncherTrampolineActivity::class.java).setup()
-        val activity = controller.get()
-        assertTrue(activity.isFinishing)
+        try {
+            val activity = controller.get()
+            assertTrue(activity.isFinishing)
 
-        val nextIntent = shadowOf(activity).nextStartedActivity
-        assertNotNull(nextIntent)
-        assertEquals(MainActivity::class.java.name, nextIntent.component?.className)
-        assertTrue(nextIntent.hasCategory(Intent.CATEGORY_HOME))
+            val nextIntent = shadowOf(activity).nextStartedActivity
+            assertNotNull(nextIntent)
+            assertEquals(MainActivity::class.java.name, nextIntent.component?.className)
+            assertTrue(nextIntent.hasCategory(Intent.CATEGORY_HOME))
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
     }
 
     @Test
     fun `MainActivity singleTask closes drawer fragment on HOME newIntent`() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
+        try {
+            val activity = controller.get()
 
-        // Abrir el cajón de apps
-        activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertNotNull(activity.supportFragmentManager.findFragmentByTag("drawer"))
+            // Abrir el cajón de apps
+            activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNotNull(activity.supportFragmentManager.findFragmentByTag("drawer"))
 
-        // Simular pulsación de HOME (onNewIntent)
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        controller.newIntent(homeIntent)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
+            // Simular pulsación de HOME (onNewIntent)
+            val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            controller.newIntent(homeIntent)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        // El cajón debe cerrarse y no quedar en el back stack
-        assertEquals(0, activity.supportFragmentManager.backStackEntryCount)
-        assertEquals(
-            OverlayScreen.NONE,
-            androidx.lifecycle.ViewModelProvider(activity)[com.example.ui.LauncherViewModel::class.java]
-                .overlayState.value.screen
-        )
+            // El cajón debe cerrarse y no quedar en el back stack
+            assertEquals(0, activity.supportFragmentManager.backStackEntryCount)
+            assertEquals(
+                OverlayScreen.NONE,
+                androidx.lifecycle.ViewModelProvider(activity)[com.example.ui.LauncherViewModel::class.java]
+                    .overlayState.value.screen
+            )
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
     }
 
     @Test
@@ -543,47 +553,63 @@ class ExampleRobolectricTest {
         repo.upsertApps(entries)
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
+        try {
+            val activity = controller.get()
+            activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        val searchInput = activity.findViewById<android.widget.EditText>(R.id.etDrawerSearch)
-        val rvAllApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvAllApps)
-        assertNotNull(searchInput)
-        assertNotNull(rvAllApps)
+            val searchInput = activity.findViewById<android.widget.EditText>(R.id.etDrawerSearch)
+            val rvAllApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvAllApps)
+            assertNotNull(searchInput)
+            assertNotNull(rvAllApps)
 
-        // Cambiar texto muy rápido pasando por 15, 1, 0 y borrar por completo varias veces
-        val rapidQueries = listOf(
-            "FiltroQuince",   // 15 resultados
-            "unico1",         // 1 resultado
-            "zzzz_nada_0",    // 0 resultados
-            "",               // todos
-            "FiltroQuince",   // 15 resultados
-            "zzzz_nada_0",    // 0 resultados
-            "unico1",         // 1 resultado
-            ""                // todos
-        )
-        for (q in rapidQueries) {
-            searchInput.setText(q)
+            // Cambiar texto muy rápido pasando por 15, 1, 0 y borrar por completo varias veces
+            val rapidQueries = listOf(
+                "FiltroQuince",   // 15 resultados
+                "unico1",         // 1 resultado
+                "zzzz_nada_0",    // 0 resultados
+                "",               // todos
+                "FiltroQuince",   // 15 resultados
+                "zzzz_nada_0",    // 0 resultados
+                "unico1",         // 1 resultado
+                ""                // todos
+            )
+            for (q in rapidQueries) {
+                searchInput.setText(q)
+            }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            // Verificamos cada paso esperando brevemente al AsyncListDiffer sin cierres
+            val waitCount: (Int) -> Unit = { expected ->
+                repeat(80) {
+                    shadowOf(android.os.Looper.getMainLooper()).idle()
+                    if (rvAllApps.adapter?.itemCount == expected) return@repeat
+                    Thread.sleep(15)
+                }
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(expected, rvAllApps.adapter?.itemCount)
+            }
+
+            searchInput.setText("FiltroQuince")
+            waitCount(15)
+
+            searchInput.setText("unico1")
+            waitCount(1)
+
+            searchInput.setText("zzzz_nada_0")
+            waitCount(0)
+
+            searchInput.setText("")
+            repeat(80) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if ((rvAllApps.adapter?.itemCount ?: 0) >= 20) return@repeat
+                Thread.sleep(15)
+            }
+            assertTrue((rvAllApps.adapter?.itemCount ?: 0) >= 20)
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        // Verificamos cada paso con idle para comprobar conteos exactos 15, 1 y 0 sin cierres
-        searchInput.setText("FiltroQuince")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(15, rvAllApps.adapter?.itemCount)
-
-        searchInput.setText("unico1")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(1, rvAllApps.adapter?.itemCount)
-
-        searchInput.setText("zzzz_nada_0")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(0, rvAllApps.adapter?.itemCount)
-
-        searchInput.setText("")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertTrue((rvAllApps.adapter?.itemCount ?: 0) >= 20)
     }
 
     @Test
@@ -771,103 +797,112 @@ class ExampleRobolectricTest {
         )
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
+        try {
+            val activity = controller.get()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
 
-        var initialDrawerFragment: androidx.fragment.app.Fragment? = null
+            var initialDrawerFragment: androidx.fragment.app.Fragment? = null
 
-        // Abrir y cerrar el cajón 20 veces seguidas
-        repeat(20) { cycle ->
+            // Abrir y cerrar el cajón 20 veces seguidas
+            repeat(20) { cycle ->
+                activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+
+                val drawerFragment = activity.supportFragmentManager.findFragmentByTag("drawer")
+                assertNotNull("Cycle $cycle should have drawer fragment", drawerFragment)
+                assertFalse("Cycle $cycle drawer should be visible", drawerFragment!!.isHidden)
+                if (initialDrawerFragment == null) {
+                    initialDrawerFragment = drawerFragment
+                } else {
+                    assertTrue(
+                        "Cycle $cycle must reuse the same AppDrawerFragment instance",
+                        initialDrawerFragment === drawerFragment
+                    )
+                }
+
+                activity.findViewById<android.view.View>(R.id.btnDrawerBack).performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue("Cycle $cycle drawer should hide on close", drawerFragment.isHidden)
+            }
+
+            // Volver a abrir, buscar y pulsar una app en el cajón
             activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
             shadowOf(android.os.Looper.getMainLooper()).idle()
 
-            val drawerFragment = activity.supportFragmentManager.findFragmentByTag("drawer")
-            assertNotNull("Cycle $cycle should have drawer fragment", drawerFragment)
-            assertFalse("Cycle $cycle drawer should be visible", drawerFragment!!.isHidden)
-            if (initialDrawerFragment == null) {
-                initialDrawerFragment = drawerFragment
-            } else {
-                assertTrue(
-                    "Cycle $cycle must reuse the same AppDrawerFragment instance",
-                    initialDrawerFragment === drawerFragment
-                )
+            val searchInput = activity.findViewById<android.widget.EditText>(R.id.etDrawerSearch)
+            searchInput.setText("Reuse Target")
+            val rvAllApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvAllApps)
+            repeat(80) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if (rvAllApps.adapter?.itemCount == 1) return@repeat
+                Thread.sleep(15)
             }
 
-            activity.findViewById<android.view.View>(R.id.btnDrawerBack).performClick()
+            rvAllApps.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
+            )
+            rvAllApps.layout(0, 0, 1080, 1920)
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertTrue("Cycle $cycle drawer should hide on close", drawerFragment.isHidden)
-        }
 
-        // Volver a abrir, buscar y pulsar una app en el cajón
-        activity.findViewById<android.view.View>(R.id.homeDrawerHandle).performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val searchInput = activity.findViewById<android.widget.EditText>(R.id.etDrawerSearch)
-        searchInput.setText("Reuse Target")
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val rvAllApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvAllApps)
-        rvAllApps.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
-        )
-        rvAllApps.layout(0, 0, 1080, 1920)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        assertEquals(1, rvAllApps.adapter?.itemCount)
-        val appHolder = rvAllApps.findViewHolderForAdapterPosition(0)
-        assertNotNull(appHolder)
-        appHolder!!.itemView.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        // Al pulsar una app, se lanza y el cajón se cierra sin crashes
-        val started = shadowOf(activity).nextStartedActivity
-        assertNotNull(started)
-        assertEquals(testPkg, started.`package` ?: started.component?.packageName)
-        assertTrue(initialDrawerFragment!!.isHidden)
-
-        // Abrir carpeta en el escritorio de cuadrícula (capa translúcida) y pulsar una app dentro
-        val desktopPager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
-        repeat(10) {
+            assertEquals(1, rvAllApps.adapter?.itemCount)
+            val appHolder = rvAllApps.findViewHolderForAdapterPosition(0)
+            assertNotNull(appHolder)
+            appHolder!!.itemView.performClick()
             shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            // Al pulsar una app, se lanza y el cajón se cierra sin crashes
+            val started = shadowOf(activity).nextStartedActivity
+            assertNotNull(started)
+            assertEquals(testPkg, started.`package` ?: started.component?.packageName)
+            assertTrue(initialDrawerFragment!!.isHidden)
+
+            // Abrir carpeta en el escritorio de cuadrícula (capa translúcida) y pulsar una app dentro
+            val desktopPager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
+            repeat(10) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                val pageView = desktopPager.currentVisiblePageView()
+                if (pageView != null && pageView.childCount > 0) return@repeat
+                Thread.sleep(25)
+            }
+            desktopPager.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1500, android.view.View.MeasureSpec.EXACTLY)
+            )
+            desktopPager.layout(0, 0, 1080, 1500)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertEquals(1, desktopPager.attachedPageCount())
             val pageView = desktopPager.currentVisiblePageView()
-            if (pageView != null && pageView.childCount > 0) return@repeat
-            Thread.sleep(25)
+            assertNotNull(pageView)
+            val folderTileView = pageView!!.tileViewAtCell(0, 0)
+            assertNotNull("Expected folder tile at (0,0), childCount=${pageView.childCount}", folderTileView)
+            folderTileView!!.performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
+            assertEquals(android.view.View.VISIBLE, folderOverlay.visibility)
+            val titleInput = activity.findViewById<android.widget.EditText>(R.id.etOpenFolderName)
+            assertEquals("Herramientas", titleInput.text.toString())
+
+            val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
+            assertNotNull(rvOpenFolderApps)
+            rvOpenFolderApps.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(900, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY)
+            )
+            rvOpenFolderApps.layout(0, 0, 900, 1000)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            val folderAppHolder = rvOpenFolderApps.findViewHolderForAdapterPosition(0)
+            assertNotNull(folderAppHolder)
+            folderAppHolder!!.itemView.performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.View.GONE, folderOverlay.visibility)
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        desktopPager.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1500, android.view.View.MeasureSpec.EXACTLY)
-        )
-        desktopPager.layout(0, 0, 1080, 1500)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        assertEquals(1, desktopPager.attachedPageCount())
-        val pageView = desktopPager.currentVisiblePageView()
-        assertNotNull(pageView)
-        val folderTileView = pageView!!.tileViewAtCell(0, 0)
-        assertNotNull("Expected folder tile at (0,0), childCount=${pageView.childCount}", folderTileView)
-        folderTileView!!.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
-        assertEquals(android.view.View.VISIBLE, folderOverlay.visibility)
-        val titleInput = activity.findViewById<android.widget.EditText>(R.id.etOpenFolderName)
-        assertEquals("Herramientas", titleInput.text.toString())
-
-        val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
-        assertNotNull(rvOpenFolderApps)
-        rvOpenFolderApps.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(900, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY)
-        )
-        rvOpenFolderApps.layout(0, 0, 900, 1000)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val folderAppHolder = rvOpenFolderApps.findViewHolderForAdapterPosition(0)
-        assertNotNull(folderAppHolder)
-        folderAppHolder!!.itemView.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(android.view.View.GONE, folderOverlay.visibility)
     }
 
     @Test
@@ -1439,63 +1474,68 @@ class ExampleRobolectricTest {
         dao.upsertDesktopItems(desktopToSeed)
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
+        try {
+            val activity = controller.get()
+            val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
 
-        repeat(15) {
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-            if (pager.pageCount >= 5 && (pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
-            Thread.sleep(25)
-        }
-
-        pager.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1500, android.view.View.MeasureSpec.EXACTLY)
-        )
-        pager.layout(0, 0, 1080, 1500)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        assertEquals(5, pager.pageCount)
-        assertEquals(1, pager.attachedPageCount())
-
-        // Cambiar a página 3 -> solo la página visible queda adjunta tras asentarse
-        pager.snapToPage(3, smooth = false)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(3, pager.currentPage)
-        assertEquals(1, pager.attachedPageCount())
-
-        // Volver a página 0 y abrir/cerrar carpeta 20 veces seguidas (incluye app congelada)
-        pager.snapToPage(0, smooth = false)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
-        val closeFolderBtn = activity.findViewById<android.view.View>(R.id.btnCloseOpenFolder)
-        val folderTitle = activity.findViewById<android.widget.EditText>(R.id.etOpenFolderName)
-        val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
-
-        repeat(20) { cycle ->
-            val tile = pager.currentVisiblePageView()?.tileViewAtCell(0, 0)
-            assertNotNull("Cycle $cycle folder tile missing", tile)
-            tile!!.performClick()
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-
-            assertEquals("Cycle $cycle overlay should open", android.view.View.VISIBLE, folderOverlay.visibility)
-            assertEquals("Carpeta Mixta", folderTitle.text.toString())
-            if (cycle == 0) {
-                assertEquals(3, rvOpenFolderApps.adapter?.itemCount)
+            repeat(15) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if (pager.pageCount >= 5 && (pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
+                Thread.sleep(25)
             }
 
-            closeFolderBtn.performClick()
+            pager.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1500, android.view.View.MeasureSpec.EXACTLY)
+            )
+            pager.layout(0, 0, 1080, 1500)
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals("Cycle $cycle overlay should hide", android.view.View.GONE, folderOverlay.visibility)
-        }
 
-        // Probar setFolderMembership para ocultar/añadir con invariantes
-        repo.setFolderMembership(folderId, setOf("com.stress.f1", "com.stress.frozen", "com.stress.app1"))
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertNull(dao.getDesktopItemByPackage("com.stress.app1"))
-        assertEquals(folderId, repo.getApp("com.stress.app1")?.folderId)
-        assertEquals(folderId, repo.getApp("com.stress.frozen")?.folderId)
+            assertEquals(5, pager.pageCount)
+            assertEquals(1, pager.attachedPageCount())
+
+            // Cambiar a página 3 -> solo la página visible queda adjunta tras asentarse
+            pager.snapToPage(3, smooth = false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(3, pager.currentPage)
+            assertEquals(1, pager.attachedPageCount())
+
+            // Volver a página 0 y abrir/cerrar carpeta 20 veces seguidas (incluye app congelada)
+            pager.snapToPage(0, smooth = false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
+            val closeFolderBtn = activity.findViewById<android.view.View>(R.id.btnCloseOpenFolder)
+            val folderTitle = activity.findViewById<android.widget.EditText>(R.id.etOpenFolderName)
+            val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
+
+            repeat(20) { cycle ->
+                val tile = pager.currentVisiblePageView()?.tileViewAtCell(0, 0)
+                assertNotNull("Cycle $cycle folder tile missing", tile)
+                tile!!.performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+
+                assertEquals("Cycle $cycle overlay should open", android.view.View.VISIBLE, folderOverlay.visibility)
+                assertEquals("Carpeta Mixta", folderTitle.text.toString())
+                if (cycle == 0) {
+                    assertEquals(3, rvOpenFolderApps.adapter?.itemCount)
+                }
+
+                closeFolderBtn.performClick()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("Cycle $cycle overlay should hide", android.view.View.GONE, folderOverlay.visibility)
+            }
+
+            // Probar setFolderMembership para ocultar/añadir con invariantes
+            repo.setFolderMembership(folderId, setOf("com.stress.f1", "com.stress.frozen", "com.stress.app1"))
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertNull(dao.getDesktopItemByPackage("com.stress.app1"))
+            assertEquals(folderId, repo.getApp("com.stress.app1")?.folderId)
+            assertEquals(folderId, repo.getApp("com.stress.frozen")?.folderId)
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+        }
     }
 
     @Test
@@ -1607,7 +1647,7 @@ class ExampleRobolectricTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, FrostDatabase::class.java, dbName)
-            .addMigrations(FrostDatabase.MIGRATION_3_4, FrostDatabase.MIGRATION_4_5)
+            .addMigrations(FrostDatabase.MIGRATION_3_4, FrostDatabase.MIGRATION_4_5, FrostDatabase.MIGRATION_5_6)
             .allowMainThreadQueries()
             .build()
         try {
@@ -1632,6 +1672,7 @@ class ExampleRobolectricTest {
             assertEquals(1, desktopItem.spanY)
             assertEquals(1, desktopItem.column)
             assertEquals(2, desktopItem.row)
+            assertEquals(0, desktopItem.zOrder)
         } finally {
             roomDb.close()
             context.deleteDatabase(dbName)
@@ -1869,95 +1910,119 @@ class ExampleRobolectricTest {
         )
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
+        try {
+            val activity = controller.get()
+            val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
 
-        repeat(15) {
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-            if ((pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
-            Thread.sleep(25)
-        }
-        pager.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
-        )
-        pager.layout(0, 0, 1080, 1920)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
-        val folderCard = activity.findViewById<android.view.View>(R.id.folderOverlayCard)
-        val btnSmall = activity.findViewById<android.view.View>(R.id.btnFolderPresetSmall)
-        val btnLarge = activity.findViewById<android.view.View>(R.id.btnFolderPresetLarge)
-        val resizeHandle = activity.findViewById<android.view.View>(R.id.btnFolderResizeHandle)
-        val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
-
-        // 30 ciclos consecutivos de abrir/cerrar alternando Ligero, Equilibrado y Completo + Back/toque exterior
-        val profiles = listOf(
-            com.example.data.prefs.PerformanceProfile.LIGHT,
-            com.example.data.prefs.PerformanceProfile.BALANCED,
-            com.example.data.prefs.PerformanceProfile.FULL
-        )
-        repeat(30) { cycle ->
-            app.preferencesRepository.setPerformanceProfile(profiles[cycle % profiles.size])
+            repeat(15) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if ((pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
+                Thread.sleep(25)
+            }
+            pager.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
+            )
+            pager.layout(0, 0, 1080, 1920)
             shadowOf(android.os.Looper.getMainLooper()).idle()
 
-            val tile = pager.currentVisiblePageView()?.tileViewAtCell(0, 0)
-            assertNotNull("Tile missing on cycle $cycle", tile)
-            tile!!.performClick()
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals(android.view.View.VISIBLE, folderOverlay.visibility)
-            assertEquals(50, rvOpenFolderApps.adapter?.itemCount)
+            val folderOverlay = activity.findViewById<android.view.View>(R.id.folderOverlay)
+            val folderCard = activity.findViewById<android.view.View>(R.id.folderOverlayCard)
+            val btnSmall = activity.findViewById<android.view.View>(R.id.btnFolderPresetSmall)
+            val btnLarge = activity.findViewById<android.view.View>(R.id.btnFolderPresetLarge)
+            val resizeHandle = activity.findViewById<android.view.View>(R.id.btnFolderResizeHandle)
+            val rvOpenFolderApps = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.rvOpenFolderApps)
 
-            if (cycle % 2 == 0) {
-                folderOverlay.performClick() // tocar fuera
-            } else {
-                activity.onBackPressedDispatcher.onBackPressed() // atrás / gesto volver
+            // 30 ciclos consecutivos de abrir/cerrar alternando Ligero, Equilibrado y Completo + Back/toque exterior
+            val profiles = listOf(
+                com.example.data.prefs.PerformanceProfile.LIGHT,
+                com.example.data.prefs.PerformanceProfile.BALANCED,
+                com.example.data.prefs.PerformanceProfile.FULL
+            )
+            repeat(30) { cycle ->
+                app.preferencesRepository.setPerformanceProfile(profiles[cycle % profiles.size])
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+
+                val tile = pager.currentVisiblePageView()?.tileViewAtCell(0, 0)
+                assertNotNull("Tile missing on cycle $cycle", tile)
+                tile!!.performClick()
+                repeat(40) {
+                    shadowOf(android.os.Looper.getMainLooper()).idle()
+                    if (rvOpenFolderApps.adapter?.itemCount == 50) return@repeat
+                    Thread.sleep(10)
+                }
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(android.view.View.VISIBLE, folderOverlay.visibility)
+                assertEquals(50, rvOpenFolderApps.adapter?.itemCount)
+
+                if (cycle % 2 == 0) {
+                    folderOverlay.performClick() // tocar fuera
+                } else {
+                    activity.onBackPressedDispatcher.onBackPressed() // atrás / gesto volver
+                }
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals("Cycle $cycle should close folder cleanly", android.view.View.GONE, folderOverlay.visibility)
+            }
+
+            // Volver a abrir, probar presets Pequeño -> Grande y arrastre de asa en esquina con scroll de 50 apps
+            pager.currentVisiblePageView()!!.tileViewAtCell(0, 0)!!.performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            btnSmall.performClick()
+            repeat(40) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if (dao.getFoldersOnce().first { it.id == folderId }.sizePreset == FolderEntity.PRESET_SMALL) return@repeat
+                Thread.sleep(15)
             }
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            assertEquals("Cycle $cycle should close folder cleanly", android.view.View.GONE, folderOverlay.visibility)
+            val smallWidth = folderCard.layoutParams.width
+            btnLarge.performClick()
+            repeat(40) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if (dao.getFoldersOnce().first { it.id == folderId }.sizePreset == FolderEntity.PRESET_LARGE &&
+                    folderCard.layoutParams.width > smallWidth
+                ) {
+                    return@repeat
+                }
+                Thread.sleep(15)
+            }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val largeWidth = folderCard.layoutParams.width
+            assertTrue("Large preset ($largeWidth) should be wider than Small ($smallWidth)", largeWidth > smallWidth)
+
+            // Simular arrastre rápido del asa de esquina (redimensionamiento personalizado persistido)
+            val down = android.view.MotionEvent.obtain(100L, 100L, android.view.MotionEvent.ACTION_DOWN, 500f, 500f, 0)
+            val move = android.view.MotionEvent.obtain(100L, 120L, android.view.MotionEvent.ACTION_MOVE, 430f, 440f, 0)
+            val up = android.view.MotionEvent.obtain(100L, 140L, android.view.MotionEvent.ACTION_UP, 430f, 440f, 0)
+            resizeHandle.dispatchTouchEvent(down)
+            resizeHandle.dispatchTouchEvent(move)
+            resizeHandle.dispatchTouchEvent(up)
+            down.recycle()
+            move.recycle()
+            up.recycle()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(60)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            val savedFolder = dao.getFoldersOnce().first { it.id == folderId }
+            assertEquals(FolderEntity.PRESET_CUSTOM, savedFolder.sizePreset)
+            assertTrue(savedFolder.windowWidthDp >= com.example.ui.home.FolderOverlayController.MIN_WIDTH_DP)
+            assertTrue(savedFolder.windowHeightDp >= com.example.ui.home.FolderOverlayController.MIN_HEIGHT_DP)
+
+            // Medir y comprobar scroll interno con 50 apps
+            rvOpenFolderApps.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(largeWidth, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY)
+            )
+            rvOpenFolderApps.layout(0, 0, largeWidth, 600)
+            assertTrue(rvOpenFolderApps.canScrollVertically(1))
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            // Restaurar preferencias limpias
+            app.preferencesRepository.setPerformanceProfile(com.example.data.prefs.PerformanceProfile.BALANCED)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-
-        // Volver a abrir, probar presets Pequeño -> Grande y arrastre de asa en esquina con scroll de 50 apps
-        pager.currentVisiblePageView()!!.tileViewAtCell(0, 0)!!.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        btnSmall.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        val smallWidth = folderCard.layoutParams.width
-        btnLarge.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        val largeWidth = folderCard.layoutParams.width
-        assertTrue("Large preset ($largeWidth) should be wider than Small ($smallWidth)", largeWidth > smallWidth)
-
-        // Simular arrastre rápido del asa de esquina (redimensionamiento personalizado persistido)
-        val down = android.view.MotionEvent.obtain(100L, 100L, android.view.MotionEvent.ACTION_DOWN, 500f, 500f, 0)
-        val move = android.view.MotionEvent.obtain(100L, 120L, android.view.MotionEvent.ACTION_MOVE, 430f, 440f, 0)
-        val up = android.view.MotionEvent.obtain(100L, 140L, android.view.MotionEvent.ACTION_UP, 430f, 440f, 0)
-        resizeHandle.dispatchTouchEvent(down)
-        resizeHandle.dispatchTouchEvent(move)
-        resizeHandle.dispatchTouchEvent(up)
-        down.recycle()
-        move.recycle()
-        up.recycle()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        Thread.sleep(60)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        val savedFolder = dao.getFoldersOnce().first { it.id == folderId }
-        assertEquals(FolderEntity.PRESET_CUSTOM, savedFolder.sizePreset)
-        assertTrue(savedFolder.windowWidthDp >= com.example.ui.home.FolderOverlayController.MIN_WIDTH_DP)
-        assertTrue(savedFolder.windowHeightDp >= com.example.ui.home.FolderOverlayController.MIN_HEIGHT_DP)
-
-        // Medir y comprobar scroll interno con 50 apps
-        rvOpenFolderApps.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(largeWidth, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY)
-        )
-        rvOpenFolderApps.layout(0, 0, largeWidth, 600)
-        assertTrue(rvOpenFolderApps.canScrollVertically(1))
-
-        // Restaurar preferencias limpias
-        app.preferencesRepository.setPerformanceProfile(com.example.data.prefs.PerformanceProfile.BALANCED)
     }
 
     @Test
@@ -2289,79 +2354,84 @@ class ExampleRobolectricTest {
         }.id
 
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
-        val activity = controller.get()
-        val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
-        repeat(15) {
-            shadowOf(android.os.Looper.getMainLooper()).idle()
-            if ((pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
-            Thread.sleep(25)
-        }
-        pager.measure(
-            android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-            android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
-        )
-        pager.layout(0, 0, 1080, 1920)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-
-        // Verificar estilo cristal aplicado en widgets y sin RenderEffect por elemento
-        val pageView = pager.currentVisiblePageView()!!
-        val noteWidgetItem = dao.getDesktopItemById(firstNoteId)!!
-        pager.snapToPage(noteWidgetItem.page, smooth = false)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        val noteWidgetView = pager.currentVisiblePageView()?.findWidgetViewById(firstNoteId)
-        assertNotNull(noteWidgetView)
-        val glassCard = noteWidgetView!!.findViewById<android.view.View>(R.id.widgetGlassCard)
-        assertTrue(glassCard.background is com.example.ui.util.GlassCardDrawable)
-
-        // Abrir editor a pantalla completa tocando el widget Notas, editar nota larga y guardar
-        noteWidgetView.performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        val editorRoot = activity.findViewById<android.view.View>(R.id.noteEditorOverlay)
-        assertEquals(android.view.View.VISIBLE, editorRoot.visibility)
-
-        val etNote = activity.findViewById<android.widget.EditText>(R.id.etNoteMarkdown)
-        val longBody = buildString {
-            append("# Nota de prueba extensa\n")
-            repeat(250) { i ->
-                append("- Línea **$i** *cursiva* > cita `tag_$i`\n")
+        try {
+            val activity = controller.get()
+            val pager = activity.findViewById<com.example.ui.home.DesktopPagerView>(R.id.desktopPager)
+            repeat(15) {
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                if ((pager.currentVisiblePageView()?.childCount ?: 0) > 0) return@repeat
+                Thread.sleep(25)
             }
+            pager.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1920, android.view.View.MeasureSpec.EXACTLY)
+            )
+            pager.layout(0, 0, 1080, 1920)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            // Verificar estilo cristal aplicado en widgets y sin RenderEffect por elemento
+            val pageView = pager.currentVisiblePageView()!!
+            val noteWidgetItem = dao.getDesktopItemById(firstNoteId)!!
+            pager.snapToPage(noteWidgetItem.page, smooth = false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val noteWidgetView = pager.currentVisiblePageView()?.findWidgetViewById(firstNoteId)
+            assertNotNull(noteWidgetView)
+            val glassCard = noteWidgetView!!.findViewById<android.view.View>(R.id.widgetGlassCard)
+            assertTrue(glassCard.background is com.example.ui.util.GlassCardDrawable)
+
+            // Abrir editor a pantalla completa tocando el widget Notas, editar nota larga y guardar
+            noteWidgetView.performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            val editorRoot = activity.findViewById<android.view.View>(R.id.noteEditorOverlay)
+            assertEquals(android.view.View.VISIBLE, editorRoot.visibility)
+
+            val etNote = activity.findViewById<android.widget.EditText>(R.id.etNoteMarkdown)
+            val longBody = buildString {
+                append("# Nota de prueba extensa\n")
+                repeat(250) { i ->
+                    append("- Línea **$i** *cursiva* > cita `tag_$i`\n")
+                }
+            }
+            etNote.setText(longBody)
+            activity.findViewById<android.view.View>(R.id.btnNoteEditorPreviewToggle).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.View.VISIBLE, activity.findViewById<android.view.View>(R.id.svNotePreview).visibility)
+
+            activity.findViewById<android.view.View>(R.id.btnNoteEditorSave).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(60)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(android.view.View.GONE, editorRoot.visibility)
+
+            val savedNoteJson = dao.getDesktopItemById(firstNoteId)!!.widgetConfigJson
+            val parsedCfg = com.example.ui.home.DesktopWidgetConfig.parse(
+                com.example.ui.home.DesktopWidgetType.NOTES,
+                savedNoteJson
+            )
+            assertTrue(parsedCfg.notesMarkdown.contains("Nota de prueba extensa"))
+            assertTrue(parsedCfg.notesMarkdown.contains("tag_249"))
+
+            // Redimensionado rápido repetido en repositorio (límites clamped + reubicación sin perder widgets)
+            val perfTarget = dao.getDesktopItemById(firstPerfId)!!
+            pager.snapToPage(perfTarget.page, smooth = false)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            repo.resizeDesktopWidget(firstPerfId, 4, 3, cols = 4, rows = 6)
+            repo.resizeDesktopWidget(firstPerfId, 1, 1, cols = 4, rows = 6) // clamped a min 2x2
+            val resizedPerf = dao.getDesktopItemById(firstPerfId)!!
+            assertEquals(2, resizedPerf.spanX)
+            assertEquals(2, resizedPerf.spanY)
+
+            // Borrar los 20 widgets y comprobar escritorio vacío sin errores
+            for (id in addedIds) {
+                dao.deleteDesktopItemById(id)
+            }
+            assertEquals(0, dao.getDesktopItemsOnce().count {
+                it.itemType == com.example.data.db.DesktopItemEntity.TYPE_WIDGET
+            })
+        } finally {
+            controller.pause().stop().destroy()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
         }
-        etNote.setText(longBody)
-        activity.findViewById<android.view.View>(R.id.btnNoteEditorPreviewToggle).performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(android.view.View.VISIBLE, activity.findViewById<android.view.View>(R.id.svNotePreview).visibility)
-
-        activity.findViewById<android.view.View>(R.id.btnNoteEditorSave).performClick()
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        Thread.sleep(60)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(android.view.View.GONE, editorRoot.visibility)
-
-        val savedNoteJson = dao.getDesktopItemById(firstNoteId)!!.widgetConfigJson
-        val parsedCfg = com.example.ui.home.DesktopWidgetConfig.parse(
-            com.example.ui.home.DesktopWidgetType.NOTES,
-            savedNoteJson
-        )
-        assertTrue(parsedCfg.notesMarkdown.contains("Nota de prueba extensa"))
-        assertTrue(parsedCfg.notesMarkdown.contains("tag_249"))
-
-        // Redimensionado rápido repetido en repositorio (límites clamped + reubicación sin perder widgets)
-        val perfTarget = dao.getDesktopItemById(firstPerfId)!!
-        pager.snapToPage(perfTarget.page, smooth = false)
-        shadowOf(android.os.Looper.getMainLooper()).idle()
-        repo.resizeDesktopWidget(firstPerfId, 4, 3, cols = 4, rows = 6)
-        repo.resizeDesktopWidget(firstPerfId, 1, 1, cols = 4, rows = 6) // clamped a min 2x2
-        val resizedPerf = dao.getDesktopItemById(firstPerfId)!!
-        assertEquals(2, resizedPerf.spanX)
-        assertEquals(2, resizedPerf.spanY)
-
-        // Borrar los 20 widgets y comprobar escritorio vacío sin errores
-        for (id in addedIds) {
-            dao.deleteDesktopItemById(id)
-        }
-        assertEquals(0, dao.getDesktopItemsOnce().count {
-            it.itemType == com.example.data.db.DesktopItemEntity.TYPE_WIDGET
-        })
     }
 }
 

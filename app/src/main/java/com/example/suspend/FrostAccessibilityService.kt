@@ -21,6 +21,16 @@ class FrostAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastForegroundPackage: String? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        (applicationContext as? FrostLauncherApp)?.screenStateMonitor?.ensureRegistered()
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        (applicationContext as? FrostLauncherApp)?.screenStateMonitor?.ensureRegistered()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return

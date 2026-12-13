@@ -20,18 +20,49 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicInteger
+
+import android.os.SystemClock
+
+data class PreviousThemeSnapshot(
+    val themeId: String,
+    val themeName: String,
+    val themeMode: ThemeMode,
+    val desktopTextScale: Float,
+    val performanceProfile: PerformanceProfile,
+    val blurEnabled: Boolean,
+    val applicationToken: Long
+)
+
+data class ThemeAppliedEvent(
+    val appliedEntry: InstalledThemeEntry,
+    val previousSnapshot: PreviousThemeSnapshot
+)
+
+data class PendingThemeUndo(
+    val event: ThemeAppliedEvent,
+    val expiresAtElapsedMs: Long
+)
+
+sealed interface RevertThemeResult {
+    data class Restored(val restoredName: String) : RevertThemeResult
+    data class FallbackToDefault(val missingThemeName: String) : RevertThemeResult
+    data object StaleIgnored : RevertThemeResult
+}
 
 /**
- * Orquestador central de temas de Frost Launcher v2.
+ * Orquestador central de temas de Frost Launcher.
  * - Incluye 2 temas integrados en assets (Claro y Oscuro por defecto).
- * - Gestiona temas ZIP instalados localmente, vista previa, exportación y borrado.
- * - Combina el tema activo + WallpaperColorResolver + Preferencias DataStore (escala de texto,
- *   desenfoque, modo y perfil de rendimiento) en un único ResolvedFrostTheme sin fugas.
+ * - Gestiona temas ZIP/JSON instalados localmente, vista previa, exportación, borrado y reversión segura.
+ * - Combina el tema activo + WallpaperColorResolver + Preferencias DataStore en un único ResolvedFrostTheme.
  * - Si un tema falla al cargar o provoca un cierre, revierte automáticamente al tema por defecto.
  */
 class ThemeManager(
@@ -43,6 +74,7 @@ class ThemeManager(
     companion object {
         const val DEFAULT_LIGHT_THEME_ID = "frost_light_default"
         const val DEFAULT_DARK_THEME_ID = "frost_dark_default"
+        const val UNDO_DURATION_MS = 10_000L
         private const val ASSETS_THEMES_ROOT = "themes"
     }
 
@@ -69,10 +101,25 @@ class ThemeManager(
     private val _themeMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val themeMessages: SharedFlow<String> = _themeMessages.asSharedFlow()
 
+    private val _themeAppliedEvents = MutableSharedFlow<ThemeAppliedEvent>(extraBufferCapacity = 8)
+    val themeAppliedEvents: SharedFlow<ThemeAppliedEvent> = _themeAppliedEvents.asSharedFlow()
+
+    private val _pendingUndo = MutableStateFlow<PendingThemeUndo?>(null)
+    val pendingUndo: StateFlow<PendingThemeUndo?> = _pendingUndo.asStateFlow()
+
     private var cachedTypefaceThemeId: String? = null
     private var cachedTypeface: Typeface? = null
     private var cachedBackgroundThemeId: String? = null
     private var latestSystemNightMode: Boolean = isSystemNightActive()
+
+    @Volatile
+    private var applicationGeneration: Long = 0L
+
+    private val stateUpdateMutex = Mutex()
+    private val batchMutationDepth = AtomicInteger(0)
+
+    @Volatile
+    private var awaitingBatchEchoPrefs: FrostPreferences? = null
 
     init {
         reloadInstalledThemesSync()
@@ -86,7 +133,21 @@ class ThemeManager(
                 wallpaperColorResolver.wallpaperColors
             ) { prefs, themes, _ ->
                 prefs to themes
-            }.collect { (prefs, themes) ->
+            }.collectLatest { (prefs, themes) ->
+                if (batchMutationDepth.get() > 0) return@collectLatest
+                val expected = awaitingBatchEchoPrefs
+                if (expected != null) {
+                    if (prefs.activeThemeId == expected.activeThemeId &&
+                        prefs.themeMode == expected.themeMode &&
+                        prefs.performanceProfile == expected.performanceProfile &&
+                        prefs.blurEnabled == expected.blurEnabled &&
+                        kotlin.math.abs(prefs.desktopTextScale - expected.desktopTextScale) < 0.001f
+                    ) {
+                        awaitingBatchEchoPrefs = null
+                    } else {
+                        return@collectLatest
+                    }
+                }
                 applyResolvedState(prefs, themes)
             }
         }
@@ -104,6 +165,7 @@ class ThemeManager(
         }
     }
 
+    @Synchronized
     fun reloadInstalledThemesSync() {
         val list = mutableListOf<InstalledThemeEntry>()
         loadBuiltInTheme(DEFAULT_LIGHT_THEME_ID)?.let { list.add(InstalledThemeEntry(it, isBuiltIn = true)) }
@@ -160,11 +222,19 @@ class ThemeManager(
             staged.stagingDir.deleteRecursively()
 
             val entry = InstalledThemeEntry(spec = finalSpec, isBuiltIn = false, installDir = targetDir)
-            withContext(Dispatchers.Main) {
-                reloadInstalledThemesSync()
-            }
             if (applyNow) {
-                applyThemeById(finalId)
+                batchMutationDepth.incrementAndGet()
+                try {
+                    reloadInstalledThemesSync()
+                    // Forzar recarga si se actualizó un tema con el mismo id
+                    if (cachedBackgroundThemeId == finalId) cachedBackgroundThemeId = null
+                    if (cachedTypefaceThemeId == finalId) cachedTypefaceThemeId = null
+                    applyThemeById(finalId)
+                } finally {
+                    batchMutationDepth.decrementAndGet()
+                }
+            } else {
+                reloadInstalledThemesSync()
             }
             CrashReporter.recordAction("Tema instalado: ${finalSpec.name} ($finalId)")
             Result.success(entry)
@@ -179,26 +249,123 @@ class ThemeManager(
         }
     }
 
-    suspend fun applyThemeById(themeId: String) {
+    suspend fun applyThemeById(
+        themeId: String,
+        recordUndo: Boolean = true
+    ): ThemeAppliedEvent? {
         val entry = _installedThemes.value.firstOrNull { it.id == themeId }
             ?: run {
                 fallbackToDefault(themeId, "No se encontró el tema '$themeId'.")
-                return
+                return null
             }
 
+        val token = ++applicationGeneration
+        val currentPrefs = preferencesRepository.getSnapshot()
+        val currentActiveName = _installedThemes.value
+            .firstOrNull { it.id == currentPrefs.activeThemeId }
+            ?.spec?.name
+            ?: _resolvedTheme.value.name
+        val previousSnapshot = if (recordUndo) {
+            PreviousThemeSnapshot(
+                themeId = currentPrefs.activeThemeId,
+                themeName = currentActiveName,
+                themeMode = currentPrefs.themeMode,
+                desktopTextScale = currentPrefs.desktopTextScale,
+                performanceProfile = currentPrefs.performanceProfile,
+                blurEnabled = currentPrefs.blurEnabled,
+                applicationToken = token
+            )
+        } else {
+            null
+        }
+
         CrashReporter.markThemeLoadAttempt(appContext, entry.id)
+        batchMutationDepth.incrementAndGet()
         try {
             CrashReporter.recordAction("Aplicar tema: ${entry.spec.name} (${entry.id})")
-            preferencesRepository.setActiveThemeId(entry.id)
-            preferencesRepository.setThemeMode(entry.spec.mode)
-            preferencesRepository.setDesktopTextScale(entry.spec.typography.textScale)
-            preferencesRepository.setPerformanceProfile(entry.spec.animations.profile)
-            preferencesRepository.setBlurEnabled(entry.spec.blur.enabled)
-            applyResolvedState(preferencesRepository.getSnapshot(), _installedThemes.value)
+            val committedPrefs = preferencesRepository.applyThemePreferencesBatch(
+                themeId = entry.id,
+                themeMode = entry.spec.mode,
+                textScale = entry.spec.typography.textScale,
+                performanceProfile = entry.spec.animations.profile,
+                blurEnabled = entry.spec.blur.enabled
+            )
+            awaitingBatchEchoPrefs = committedPrefs
+            applyResolvedState(committedPrefs, _installedThemes.value)
+            val event = previousSnapshot?.let { ThemeAppliedEvent(entry, it) }
+            if (event != null) {
+                _pendingUndo.value = PendingThemeUndo(
+                    event = event,
+                    expiresAtElapsedMs = SystemClock.elapsedRealtime() + UNDO_DURATION_MS
+                )
+                _themeAppliedEvents.tryEmit(event)
+            } else {
+                _pendingUndo.value = null
+            }
+            return event
         } catch (t: Throwable) {
             fallbackToDefault(entry.id, "Error al aplicar el tema: ${t.message}", t)
+            return null
         } finally {
+            batchMutationDepth.decrementAndGet()
             CrashReporter.clearThemeLoadAttempt(appContext)
+        }
+    }
+
+    /**
+     * Restaura exactamente el identificador y la configuración visual del tema anterior.
+     * Si el token ya no corresponde a la aplicación más reciente, ignora la reversión.
+     * Si el tema anterior fue borrado, vuelve al tema por defecto y avisa.
+     */
+    suspend fun revertToPreviousTheme(snapshot: PreviousThemeSnapshot): RevertThemeResult {
+        if (snapshot.applicationToken != applicationGeneration) {
+            return RevertThemeResult.StaleIgnored
+        }
+        applicationGeneration++
+        _pendingUndo.value = null
+
+        val previousEntry = _installedThemes.value.firstOrNull { it.id == snapshot.themeId }
+        batchMutationDepth.incrementAndGet()
+        return try {
+            if (previousEntry != null) {
+                CrashReporter.recordAction("Volver al tema anterior: ${previousEntry.spec.name} (${previousEntry.id})")
+                val committedPrefs = preferencesRepository.applyThemePreferencesBatch(
+                    themeId = previousEntry.id,
+                    themeMode = snapshot.themeMode,
+                    textScale = snapshot.desktopTextScale,
+                    performanceProfile = snapshot.performanceProfile,
+                    blurEnabled = snapshot.blurEnabled
+                )
+                awaitingBatchEchoPrefs = committedPrefs
+                applyResolvedState(committedPrefs, _installedThemes.value)
+                RevertThemeResult.Restored(previousEntry.spec.name)
+            } else {
+                val defaultEntry = _installedThemes.value.firstOrNull { it.id == DEFAULT_LIGHT_THEME_ID }
+                    ?: InstalledThemeEntry(FrostThemeSpec(), isBuiltIn = true)
+                CrashReporter.recordAction("Tema anterior '${snapshot.themeId}' borrado; restaurado por defecto")
+                val committedPrefs = preferencesRepository.applyThemePreferencesBatch(
+                    themeId = defaultEntry.id,
+                    themeMode = ThemeMode.SYSTEM,
+                    textScale = defaultEntry.spec.typography.textScale,
+                    performanceProfile = defaultEntry.spec.animations.profile,
+                    blurEnabled = defaultEntry.spec.blur.enabled
+                )
+                awaitingBatchEchoPrefs = committedPrefs
+                applyResolvedState(committedPrefs, _installedThemes.value)
+                _themeMessages.tryEmit(
+                    "El tema anterior '${snapshot.themeName}' fue borrado; se restauró el tema por defecto."
+                )
+                RevertThemeResult.FallbackToDefault(snapshot.themeName)
+            }
+        } finally {
+            batchMutationDepth.decrementAndGet()
+        }
+    }
+
+    fun clearPendingUndo(applicationToken: Long? = null) {
+        val current = _pendingUndo.value ?: return
+        if (applicationToken == null || current.event.previousSnapshot.applicationToken == applicationToken) {
+            _pendingUndo.value = null
         }
     }
 
@@ -208,29 +375,54 @@ class ThemeManager(
 
         val wasActive = preferencesRepository.getSnapshot().activeThemeId == themeId
         val deleted = entry.installDir?.deleteRecursively() ?: false
-        withContext(Dispatchers.Main) {
-            reloadInstalledThemesSync()
-        }
+        reloadInstalledThemesSync()
         if (wasActive) {
-            applyThemeById(DEFAULT_LIGHT_THEME_ID)
+            applyThemeById(DEFAULT_LIGHT_THEME_ID, recordUndo = false)
         }
         CrashReporter.recordAction("Tema eliminado: ${entry.spec.name} ($themeId)")
         deleted
     }
 
-    fun buildExportSpecForCurrent(): Pair<FrostThemeSpec, File?> {
+    fun buildCurrentBaseSpecAndDir(): Pair<FrostThemeSpec, File?> {
         val currentResolved = _resolvedTheme.value
         val activeEntry = _installedThemes.value.firstOrNull { it.id == currentResolved.themeId }
         val baseSpec = activeEntry?.spec ?: FrostThemeSpec()
-        val exportSpec = baseSpec.copy(
-            id = "${ThemeJsonCodec.sanitizeId(baseSpec.id)}_custom",
-            name = "${baseSpec.name} (Exportado)",
+        val effectiveSpec = baseSpec.copy(
             mode = if (currentResolved.isDark) ThemeMode.DARK else ThemeMode.LIGHT,
             typography = baseSpec.typography.copy(textScale = currentResolved.textScale),
             animations = baseSpec.animations.copy(profile = currentResolved.performanceProfile),
             blur = baseSpec.blur.copy(enabled = currentResolved.blurEnabled)
         )
-        return exportSpec to activeEntry?.installDir
+        return effectiveSpec to activeEntry?.installDir
+    }
+
+    fun buildExportSpecForCurrent(): Pair<FrostThemeSpec, File?> {
+        val (baseSpec, dir) = buildCurrentBaseSpecAndDir()
+        val exportSpec = baseSpec.copy(
+            id = ThemeJsonCodec.sanitizeId("${baseSpec.id}_custom"),
+            name = "${baseSpec.name} (Exportado)".take(ThemeJsonCodec.MAX_NAME_LENGTH)
+        )
+        return exportSpec to dir
+    }
+
+    /**
+     * Resuelve un FrostThemeSpec en un ResolvedFrostTheme exactamente con las mismas reglas
+     * que el escritorio real, para usarlo en la vista previa sin crear motores paralelos.
+     */
+    fun resolveThemeForPreview(
+        spec: FrostThemeSpec,
+        typeface: Typeface?,
+        previewBgPath: String? = null
+    ): ResolvedFrostTheme {
+        return resolveSpecToTheme(
+            spec = spec,
+            typeface = typeface,
+            bgPath = previewBgPath,
+            themeModeOverride = spec.mode,
+            performanceProfileOverride = spec.animations.profile,
+            blurEnabledOverride = spec.blur.enabled,
+            textScaleOverride = spec.typography.textScale
+        )
     }
 
     private suspend fun handleStartupCrashFallbackIfNeeded() {
@@ -248,17 +440,33 @@ class ThemeManager(
         reason: String,
         throwable: Throwable? = null
     ) {
+        applicationGeneration++
+        _pendingUndo.value = null
         CrashReporter.clearThemeLoadAttempt(appContext)
         CrashReporter.recordThemeFailureReport(appContext, failedThemeId, reason, throwable)
-        preferencesRepository.setActiveThemeId(DEFAULT_LIGHT_THEME_ID)
-        preferencesRepository.setThemeMode(ThemeMode.SYSTEM)
+        val defaultEntry = _installedThemes.value.firstOrNull { it.id == DEFAULT_LIGHT_THEME_ID }
+            ?: InstalledThemeEntry(FrostThemeSpec(), isBuiltIn = true)
+        batchMutationDepth.incrementAndGet()
+        try {
+            val committedPrefs = preferencesRepository.applyThemePreferencesBatch(
+                themeId = DEFAULT_LIGHT_THEME_ID,
+                themeMode = ThemeMode.SYSTEM,
+                textScale = defaultEntry.spec.typography.textScale,
+                performanceProfile = defaultEntry.spec.animations.profile,
+                blurEnabled = defaultEntry.spec.blur.enabled
+            )
+            awaitingBatchEchoPrefs = committedPrefs
+            applyResolvedState(committedPrefs, _installedThemes.value)
+        } finally {
+            batchMutationDepth.decrementAndGet()
+        }
         _themeMessages.tryEmit("Tema '$failedThemeId' falló; se restauró el tema por defecto.")
     }
 
     private suspend fun applyResolvedState(
         prefs: FrostPreferences,
         themes: List<InstalledThemeEntry>
-    ) {
+    ) = stateUpdateMutex.withLock {
         val activeEntry = themes.firstOrNull { it.id == prefs.activeThemeId }
             ?: themes.firstOrNull { it.id == DEFAULT_LIGHT_THEME_ID }
             ?: InstalledThemeEntry(FrostThemeSpec(), isBuiltIn = true)
@@ -310,7 +518,28 @@ class ThemeManager(
             }
         }
 
-        val isDark = when (prefs.themeMode) {
+        val resolved = resolveSpecToTheme(
+            spec = spec,
+            typeface = typeface,
+            bgPath = bgPath,
+            themeModeOverride = prefs.themeMode,
+            performanceProfileOverride = prefs.performanceProfile,
+            blurEnabledOverride = prefs.blurEnabled,
+            textScaleOverride = prefs.desktopTextScale
+        )
+        _resolvedTheme.value = resolved
+    }
+
+    private fun resolveSpecToTheme(
+        spec: FrostThemeSpec,
+        typeface: Typeface?,
+        bgPath: String?,
+        themeModeOverride: ThemeMode,
+        performanceProfileOverride: PerformanceProfile,
+        blurEnabledOverride: Boolean,
+        textScaleOverride: Float
+    ): ResolvedFrostTheme {
+        val isDark = when (themeModeOverride) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
             ThemeMode.SYSTEM -> latestSystemNightMode
@@ -331,7 +560,7 @@ class ThemeManager(
 
         val cardSurfaceColor = ColorUtils.blendARGB(
             surfaceColor,
-            if (isDark) Color.WHITE else Color.WHITE,
+            Color.WHITE,
             if (isDark) 0.06f else 0.35f
         )
 
@@ -365,27 +594,30 @@ class ThemeManager(
             )
             ThemeColorSource.Wallpaper -> if (isDark) 0x3608121B else 0x240A1520
         }
+        val appBarTintColor: Int? = when (val appBarSrc = spec.colors.appBarTint) {
+            null -> null
+            ThemeColorSource.Wallpaper -> ColorUtils.blendARGB(0xFF0EA5E9.toInt(), accentColor, 0.35f)
+            is ThemeColorSource.Fixed -> appBarSrc.argb
+        }
 
-        // Perfil de rendimiento
-        val profile = prefs.performanceProfile
-        val effectiveBlurEnabled = when (profile) {
+        val effectiveBlurEnabled = when (performanceProfileOverride) {
             PerformanceProfile.LIGHT -> false
             PerformanceProfile.BALANCED, PerformanceProfile.FULL ->
-                prefs.blurEnabled && spec.blur.enabled
+                blurEnabledOverride && spec.blur.enabled
         }
         val effectiveBlurRadiusPx = when {
             !effectiveBlurEnabled -> 0
-            profile == PerformanceProfile.BALANCED -> spec.blur.maxRadiusPx.coerceAtMost(48)
+            performanceProfileOverride == PerformanceProfile.BALANCED -> spec.blur.maxRadiusPx.coerceAtMost(48)
             else -> spec.blur.maxRadiusPx
         }
-        val durationMultiplier = when (profile) {
+        val durationMultiplier = when (performanceProfileOverride) {
             PerformanceProfile.LIGHT -> 0.45f
             PerformanceProfile.BALANCED -> 1.0f
             PerformanceProfile.FULL -> 1.25f
         }
         val baseFolderDuration = spec.animations.folderOpenDurationMs ?: spec.animations.folderDurationMs
 
-        val resolved = ResolvedFrostTheme(
+        return ResolvedFrostTheme(
             themeId = spec.id,
             name = spec.name,
             version = spec.version,
@@ -400,6 +632,7 @@ class ThemeManager(
             homeScrimColor = homeScrimColor,
             outlineColor = outlineColor,
             folderBorderColor = folderBorderColor,
+            appBarTintColor = appBarTintColor,
             dockAlpha = ResolvedFrostTheme.alphaFromTransparency(spec.transparency.dock),
             drawerAlpha = ResolvedFrostTheme.alphaFromTransparency(spec.transparency.drawer),
             settingsAlpha = ResolvedFrostTheme.alphaFromTransparency(spec.transparency.settings),
@@ -411,6 +644,9 @@ class ThemeManager(
             folderCornerRadiusDp = spec.shapes.folderCornerRadiusDp,
             floatingFolderCornerRadiusDp = spec.shapes.floatingFolderCornerRadiusDp ?: spec.shapes.folderCornerRadiusDp,
             widgetCornerRadiusDp = spec.shapes.widgetCornerRadiusDp ?: spec.shapes.folderCornerRadiusDp,
+            appBarCornerRadiusDp = spec.shapes.appBarCornerRadiusDp
+                ?: spec.shapes.widgetCornerRadiusDp
+                ?: spec.shapes.folderCornerRadiusDp,
             folderBorderWidthDp = spec.shapes.folderBorderWidthDp,
             dockCornerRadiusDp = spec.shapes.dockCornerRadiusDp,
             widgetStyle = spec.widgets.style,
@@ -419,22 +655,23 @@ class ThemeManager(
             glassBorderWidthDp = spec.shapes.glassBorderWidthDp,
             glassGlow = glowStrength,
             glassShadowAlpha = spec.shapes.glassShadowAlpha.coerceIn(0f, 1f),
-            textScale = prefs.desktopTextScale.coerceIn(
+            textScale = textScaleOverride.coerceIn(
                 ThemeJsonCodec.MIN_TEXT_SCALE,
                 ThemeJsonCodec.MAX_TEXT_SCALE
             ),
             typeface = typeface,
-            performanceProfile = profile,
+            performanceProfile = performanceProfileOverride,
             drawerDurationMs = (spec.animations.drawerDurationMs * durationMultiplier).toLong().coerceAtLeast(0L),
             folderDurationMs = (baseFolderDuration * durationMultiplier).toLong().coerceAtLeast(0L),
             folderOpenStyle = spec.animations.folderOpenStyle,
             launchDurationMs = (spec.animations.launchDurationMs * durationMultiplier).toLong().coerceAtLeast(0L),
             backgroundImagePath = bgPath,
             backgroundScaleType = spec.background.scaleType,
-            allowParallaxHook = profile == PerformanceProfile.FULL,
-            allowParticlesHook = profile == PerformanceProfile.FULL
+            backgroundFocusX = spec.background.focusX.coerceIn(0f, 1f),
+            backgroundFocusY = spec.background.focusY.coerceIn(0f, 1f),
+            allowParallaxHook = performanceProfileOverride == PerformanceProfile.FULL,
+            allowParticlesHook = performanceProfileOverride == PerformanceProfile.FULL
         )
-        _resolvedTheme.value = resolved
     }
 
     private fun resolveColor(source: ThemeColorSource, wallpaperValue: Int): Int = when (source) {

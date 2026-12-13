@@ -8,12 +8,10 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import android.util.TypedValue
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedCallback
@@ -35,8 +33,8 @@ import com.example.databinding.ActivityMainBinding
 import com.example.monitor.SharedWidgetTicker
 import com.example.monitor.SystemTelemetryProvider
 import com.example.monitor.SystemTelemetrySnapshot
+import com.example.theme.FocalCropHelper
 import com.example.theme.ResolvedFrostTheme
-import com.example.theme.ThemeBackgroundSpec
 import com.example.ui.LauncherActionEvent
 import com.example.ui.LauncherViewModel
 import com.example.ui.OverlayScreen
@@ -47,6 +45,7 @@ import com.example.ui.common.FolderAddIconsDialogHelper
 import com.example.ui.common.FolderWithApps
 import com.example.ui.drawer.AppDrawerFragment
 import com.example.ui.effects.NoOpVisualEffectsHook
+import com.example.ui.home.AppBarDialogsHelper
 import com.example.ui.home.DesktopDragController
 import com.example.ui.home.DesktopGridPageView
 import com.example.ui.home.DesktopGridSnapshot
@@ -54,6 +53,7 @@ import com.example.ui.home.DesktopTileModel
 import com.example.ui.home.DesktopTileView
 import com.example.ui.home.DesktopWidgetType
 import com.example.ui.home.DesktopWidgetView
+import com.example.ui.home.DockThemeStyler
 import com.example.ui.home.DragPayload
 import com.example.ui.home.FolderOverlayController
 import com.example.ui.home.NoteEditorOverlayController
@@ -149,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                 override fun getBasePageCount(): Int = currentGrid.pageCount
 
                 override fun getTileAt(page: Int, col: Int, row: Int): DesktopTileModel? =
-                    currentGrid.pages[page]?.firstOrNull { tile ->
+                    currentGrid.pages[page]?.lastOrNull { tile ->
                         col in tile.column until (tile.column + tile.spanX) &&
                             row in tile.row until (tile.row + tile.spanY)
                     }
@@ -191,9 +191,19 @@ class MainActivity : AppCompatActivity() {
                         is DragPayload.DesktopTile -> when (val tile = payload.tile) {
                             is DesktopTileModel.AppTile -> {
                                 actionsController.showContextMenu(
-                                    tile.app,
-                                    anchorView,
-                                    currentPrefs.hapticsEnabled
+                                    entry = tile.app,
+                                    view = anchorView,
+                                    hapticsEnabled = currentPrefs.hapticsEnabled,
+                                    onBringToFront = if (currentPrefs.allowWidgetOverlap) {
+                                        { viewModel.bringDesktopItemToFront(tile.id) }
+                                    } else {
+                                        null
+                                    },
+                                    onSendToBack = if (currentPrefs.allowWidgetOverlap) {
+                                        { viewModel.sendDesktopItemToBack(tile.id) }
+                                    } else {
+                                        null
+                                    }
                                 )
                             }
                             is DesktopTileModel.FolderTile -> {
@@ -327,9 +337,9 @@ class MainActivity : AppCompatActivity() {
             val imeInsets = insets.getInsets(WindowInsetsCompat.Type.ime())
 
             binding.homeHeader.updatePadding(top = sysBars.top + dp(8))
-            val dockLp = binding.homeDockBar.layoutParams as ConstraintLayout.LayoutParams
+            val dockLp = binding.homeDockBar.root.layoutParams as ConstraintLayout.LayoutParams
             dockLp.bottomMargin = sysBars.bottom + dp(14)
-            binding.homeDockBar.layoutParams = dockLp
+            binding.homeDockBar.root.layoutParams = dockLp
 
             val overlayBottom = maxOf(sysBars.bottom, imeInsets.bottom)
             binding.overlayContainer.updatePadding(
@@ -394,12 +404,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.homeSearchBar.setOnClickListener {
-            HapticHelper.tap(it, currentPrefs.hapticsEnabled)
-            viewModel.openDrawer(focusSearch = true)
-        }
-
-        binding.homeDrawerHandle.setOnClickListener {
+        binding.homeDockBar.homeDrawerHandle.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             viewModel.openDrawer(focusSearch = false)
         }
@@ -552,7 +557,12 @@ class MainActivity : AppCompatActivity() {
 
                 launch {
                     viewModel.activeBackgroundBitmap.collect { bitmap ->
-                        renderThemeBackground(bitmap, currentTheme.backgroundScaleType)
+                        renderThemeBackground(
+                            bitmap = bitmap,
+                            scaleTypeKey = currentTheme.backgroundScaleType,
+                            focusX = currentTheme.backgroundFocusX,
+                            focusY = currentTheme.backgroundFocusY
+                        )
                     }
                 }
 
@@ -627,7 +637,13 @@ class MainActivity : AppCompatActivity() {
 
                 launch {
                     app.iconCache.batchReadyPackages.collect { readyPackages ->
-                        binding.desktopPager.notifyIconsReady(readyPackages, app.iconCache, currentTheme)
+                        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+                        binding.desktopPager.notifyIconsReady(
+                            readyPackages = readyPackages,
+                            iconCache = app.iconCache,
+                            theme = currentTheme,
+                            appsByPkg = appsByPkg
+                        )
                         folderOverlayController.notifyBatchReady(readyPackages)
                     }
                 }
@@ -657,12 +673,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val tiles = snapshot.pages[pageIndex].orEmpty()
-        for (tile in tiles) {
+        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+        val tiles = snapshot.pages[pageIndex].orEmpty().sortedBy { it.item.zOrder }
+        val density = resources.displayMetrics.density
+        tiles.forEachIndexed { zIdx, tile ->
+            val zTranslation = (zIdx + 1) * 0.25f * density
             when (tile) {
                 is DesktopTileModel.AppTile,
                 is DesktopTileModel.FolderTile -> {
                     val tileView = binding.desktopPager.acquireTileView()
+                    tileView.translationZ = zTranslation
                     tileView.bind(
                         tile = tile,
                         iconCache = app.iconCache,
@@ -705,19 +725,30 @@ class MainActivity : AppCompatActivity() {
 
                 is DesktopTileModel.WidgetTile -> {
                     val widgetView = binding.desktopPager.acquireWidgetView()
+                    widgetView.translationZ = zTranslation
                     widgetView.bind(
                         tile = tile,
                         theme = currentTheme,
                         columns = snapshot.columns,
                         rows = snapshot.rows,
                         telemetry = latestTelemetry,
-                        resizeModeActive = activeResizeWidgetId == tile.id
+                        resizeModeActive = activeResizeWidgetId == tile.id,
+                        iconCache = app.iconCache,
+                        appsByPkg = appsByPkg
                     )
                     widgetView.onWidgetResizeCommitted = { widgetId, newSpanX, newSpanY ->
                         viewModel.resizeDesktopWidget(widgetId, newSpanX, newSpanY)
                     }
                     widgetView.onResizeModeExited = {
                         exitWidgetResizeMode()
+                    }
+                    widgetView.onAppBarAppClick = { entry, iconView ->
+                        exitWidgetResizeMode()
+                        actionsController.launchApp(entry, iconView, currentPrefs.hapticsEnabled)
+                    }
+                    widgetView.onAppBarAddClick = { barTile ->
+                        exitWidgetResizeMode()
+                        showAppBarAddAppsDialog(barTile)
                     }
                     widgetView.setOnClickListener { v ->
                         if (activeResizeWidgetId != null && activeResizeWidgetId != tile.id) {
@@ -734,6 +765,13 @@ class MainActivity : AppCompatActivity() {
                                 )
                             }
                             DesktopWidgetType.PERFORMANCE -> refreshSharedTelemetry()
+                            DesktopWidgetType.APP_BAR -> {
+                                if (tile.config.appBarPackages.isEmpty()) {
+                                    showAppBarAddAppsDialog(tile)
+                                } else {
+                                    showAppBarManageDialog(tile)
+                                }
+                            }
                         }
                     }
                     widgetView.setOnLongClickListener { v ->
@@ -759,7 +797,8 @@ class MainActivity : AppCompatActivity() {
             "Reloj (4×2) — Hora, fecha y frase editable",
             "Notas (Markdown 2×2) — Texto local con formato",
             "Notas ancho (Markdown 4×2) — Panel amplio",
-            "Rendimiento (2×2) — Batería mA, RAM libre y liberada hoy"
+            "Rendimiento (2×2) — Batería mA, RAM libre y liberada hoy",
+            "Barra de apps (4×1) — Accesos rápidos en cristal líquido azul"
         )
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.desktop_menu_widgets)
@@ -769,6 +808,7 @@ class MainActivity : AppCompatActivity() {
                     1 -> viewModel.addDesktopWidget(DesktopWidgetType.NOTES, pageIndex, col, row, 2, 2)
                     2 -> viewModel.addDesktopWidget(DesktopWidgetType.NOTES, pageIndex, col, row, 4, 2)
                     3 -> viewModel.addDesktopWidget(DesktopWidgetType.PERFORMANCE, pageIndex, col, row, 2, 2)
+                    4 -> viewModel.addDesktopWidget(DesktopWidgetType.APP_BAR, pageIndex, col, row, 4, 1)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -776,66 +816,102 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showWidgetContextMenu(tile: DesktopTileModel.WidgetTile) {
+        val options = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
         when (tile.widgetType) {
             DesktopWidgetType.CLOCK -> {
-                val options = arrayOf(
-                    "Editar frase del reloj",
-                    "Redimensionar en escritorio (${tile.spanX}×${tile.spanY})",
-                    "Quitar del escritorio"
-                )
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Widget Reloj")
-                    .setItems(options) { _, which ->
-                        when (which) {
-                            0 -> promptEditClockPhrase(tile)
-                            1 -> enterWidgetResizeMode(tile.id)
-                            2 -> viewModel.removeDesktopWidget(tile)
-                        }
-                    }
-                    .setNegativeButton(R.string.cancel, null)
-                    .show()
+                options.add("Editar frase del reloj")
+                actions.add { promptEditClockPhrase(tile) }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
             }
             DesktopWidgetType.NOTES -> {
-                val options = arrayOf(
-                    "Editar nota (Markdown)",
-                    "Redimensionar en escritorio (${tile.spanX}×${tile.spanY})",
-                    "Tamaño 2×2",
-                    "Tamaño 4×2",
-                    "Quitar del escritorio"
-                )
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Widget Notas (Markdown)")
-                    .setItems(options) { _, which ->
-                        when (which) {
-                            0 -> noteEditorOverlayController.open(tile.id, tile.config.notesMarkdown)
-                            1 -> enterWidgetResizeMode(tile.id)
-                            2 -> viewModel.resizeDesktopWidget(tile.id, 2, 2)
-                            3 -> viewModel.resizeDesktopWidget(tile.id, 4, 2)
-                            4 -> viewModel.removeDesktopWidget(tile)
-                        }
-                    }
-                    .setNegativeButton(R.string.cancel, null)
-                    .show()
+                options.add("Editar nota (Markdown)")
+                actions.add { noteEditorOverlayController.open(tile.id, tile.config.notesMarkdown) }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
+                options.add("Tamaño 2×2")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 2, 2) }
+                options.add("Tamaño 4×2")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 2) }
             }
             DesktopWidgetType.PERFORMANCE -> {
-                val options = arrayOf(
-                    "Actualizar lecturas ahora",
-                    "Redimensionar en escritorio (${tile.spanX}×${tile.spanY})",
-                    "Quitar del escritorio"
-                )
-                MaterialAlertDialogBuilder(this)
-                    .setTitle("Widget Rendimiento")
-                    .setItems(options) { _, which ->
-                        when (which) {
-                            0 -> refreshSharedTelemetry()
-                            1 -> enterWidgetResizeMode(tile.id)
-                            2 -> viewModel.removeDesktopWidget(tile)
-                        }
-                    }
-                    .setNegativeButton(R.string.cancel, null)
-                    .show()
+                options.add("Actualizar lecturas ahora")
+                actions.add { refreshSharedTelemetry() }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
+            }
+            DesktopWidgetType.APP_BAR -> {
+                options.add(getString(R.string.widget_app_bar_add_app))
+                actions.add { showAppBarAddAppsDialog(tile) }
+                options.add(getString(R.string.widget_app_bar_reorder))
+                actions.add { showAppBarManageDialog(tile) }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
             }
         }
+        if (currentPrefs.allowWidgetOverlap) {
+            options.add(getString(R.string.widget_bring_to_front))
+            actions.add { viewModel.bringDesktopItemToFront(tile.id) }
+            options.add(getString(R.string.widget_send_to_back))
+            actions.add { viewModel.sendDesktopItemToBack(tile.id) }
+        }
+        options.add("Quitar del escritorio")
+        actions.add { viewModel.removeDesktopWidget(tile) }
+
+        val title = when (tile.widgetType) {
+            DesktopWidgetType.CLOCK -> "Widget Reloj"
+            DesktopWidgetType.NOTES -> "Widget Notas (Markdown)"
+            DesktopWidgetType.PERFORMANCE -> "Widget Rendimiento"
+            DesktopWidgetType.APP_BAR -> "Widget Barra de apps"
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setItems(options.toTypedArray()) { _, which ->
+                actions.getOrNull(which)?.invoke()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showAppBarAddAppsDialog(tile: DesktopTileModel.WidgetTile) {
+        AppBarDialogsHelper.showAddAppsDialog(
+            context = this,
+            currentPackages = tile.config.appBarPackages,
+            allApps = viewModel.apps.value,
+            iconCache = app.iconCache,
+            theme = currentTheme,
+            onPackagesSelected = { updated ->
+                viewModel.updateWidgetAppBarPackages(tile.id, updated)
+            }
+        )
+    }
+
+    private fun showAppBarManageDialog(tile: DesktopTileModel.WidgetTile) {
+        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+        AppBarDialogsHelper.showManageAppsDialog(
+            context = this,
+            currentPackages = tile.config.appBarPackages,
+            appsByPkg = appsByPkg,
+            iconCache = app.iconCache,
+            theme = currentTheme,
+            onSavePackages = { updated ->
+                viewModel.updateWidgetAppBarPackages(tile.id, updated)
+            },
+            onRequestAddApp = { currentSelection ->
+                viewModel.updateWidgetAppBarPackages(tile.id, currentSelection)
+                AppBarDialogsHelper.showAddAppsDialog(
+                    context = this,
+                    currentPackages = currentSelection,
+                    allApps = viewModel.apps.value,
+                    iconCache = app.iconCache,
+                    theme = currentTheme,
+                    onPackagesSelected = { updated ->
+                        viewModel.updateWidgetAppBarPackages(tile.id, updated)
+                    }
+                )
+            }
+        )
     }
 
     private fun promptEditClockPhrase(tile: DesktopTileModel.WidgetTile) {
@@ -902,40 +978,49 @@ class MainActivity : AppCompatActivity() {
             tile.folder.minimizedSpanX == 0 -> "Global (${currentPrefs.defaultFolderSpanX}×${currentPrefs.defaultFolderSpanY})"
             else -> "${tile.folder.minimizedSpanX}×${tile.folder.minimizedSpanY}"
         }
-        val options = arrayOf(
-            "Abrir carpeta",
-            "Cambiar nombre",
-            "Añadir iconos",
-            "Tamaño en escritorio ($currentSizeLabel)",
-            "Personalizar carpeta (ventana, orden, texto)",
-            "Quitar del escritorio"
-        )
+        val options = ArrayList<String>(8).apply {
+            add("Abrir carpeta")
+            add("Cambiar nombre")
+            add("Añadir iconos")
+            add("Tamaño en escritorio ($currentSizeLabel)")
+            add("Personalizar carpeta (ventana, orden, texto)")
+            if (currentPrefs.allowWidgetOverlap) {
+                add(getString(R.string.widget_bring_to_front))
+                add(getString(R.string.widget_send_to_back))
+            }
+            add("Quitar del escritorio")
+        }
+        val actions = ArrayList<() -> Unit>(8).apply {
+            add {
+                val tv = binding.desktopPager.currentVisiblePageView()?.findTileViewById(tile.id)
+                if (tv?.getIconScreenBounds(folderOriginRect) == true) {
+                    folderOverlayController.setOpenOriginBounds(folderOriginRect)
+                } else {
+                    folderOverlayController.setOpenOriginBounds(null)
+                }
+                viewModel.openFolder(tile.folder.id)
+            }
+            add { promptRenameFolder(tile) }
+            add { showAddIconsForFolder(FolderWithApps(tile.folder, tile.apps)) }
+            add { showMinimizedSpanPicker(tile.folder) }
+            add { showFolderCustomizationDialog(FolderWithApps(tile.folder, tile.apps)) }
+            if (currentPrefs.allowWidgetOverlap) {
+                add { viewModel.bringDesktopItemToFront(tile.id) }
+                add { viewModel.sendDesktopItemToBack(tile.id) }
+            }
+            add {
+                viewModel.removeFolderFromDesktop(tile.folder.id)
+                Snackbar.make(
+                    binding.mainRoot,
+                    "Carpeta '${tile.folder.name}' quitada del escritorio (apps en el cajón)",
+                    Snackbar.LENGTH_SHORT
+                ).show()
+            }
+        }
         MaterialAlertDialogBuilder(this)
             .setTitle(tile.folder.name)
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> {
-                        val tv = binding.desktopPager.currentVisiblePageView()?.findTileViewById(tile.id)
-                        if (tv?.getIconScreenBounds(folderOriginRect) == true) {
-                            folderOverlayController.setOpenOriginBounds(folderOriginRect)
-                        } else {
-                            folderOverlayController.setOpenOriginBounds(null)
-                        }
-                        viewModel.openFolder(tile.folder.id)
-                    }
-                    1 -> promptRenameFolder(tile)
-                    2 -> showAddIconsForFolder(FolderWithApps(tile.folder, tile.apps))
-                    3 -> showMinimizedSpanPicker(tile.folder)
-                    4 -> showFolderCustomizationDialog(FolderWithApps(tile.folder, tile.apps))
-                    5 -> {
-                        viewModel.removeFolderFromDesktop(tile.folder.id)
-                        Snackbar.make(
-                            binding.mainRoot,
-                            "Carpeta '${tile.folder.name}' quitada del escritorio (apps en el cajón)",
-                            Snackbar.LENGTH_SHORT
-                        ).show()
-                    }
-                }
+            .setItems(options.toTypedArray()) { _, which ->
+                actions.getOrNull(which)?.invoke()
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -1118,25 +1203,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyResolvedThemeToHome(theme: ResolvedFrostTheme) {
         binding.homeWallpaperScrim.setBackgroundColor(theme.homeScrimColor)
-        renderThemeBackground(viewModel.activeBackgroundBitmap.value, theme.backgroundScaleType)
+        renderThemeBackground(
+            bitmap = viewModel.activeBackgroundBitmap.value,
+            scaleTypeKey = theme.backgroundScaleType,
+            focusX = theme.backgroundFocusX,
+            focusY = theme.backgroundFocusY
+        )
 
         binding.homeClock.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
         binding.homeDate.typeface = theme.typeface ?: Typeface.DEFAULT
 
-        BlurHelper.applyGlassSurface(
-            view = binding.homeSearchBar,
-            theme = theme,
-            cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = theme.dockAlpha,
-            shadowElevationDp = 6f
-        )
-        BlurHelper.applyGlassSurface(
-            view = binding.homeDrawerHandle,
-            theme = theme,
-            cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = theme.dockAlpha,
-            shadowElevationDp = 8f
-        )
+        DockThemeStyler.applyTheme(binding.homeDockBar, theme)
         BlurHelper.applyGlassSurface(
             view = binding.dropZoneRemove,
             theme = theme,
@@ -1198,8 +1275,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnHomeReorganize.imageTintList = primaryTint
         binding.btnHomeEmergencyUnsuspend.imageTintList = primaryTint
         binding.btnHomeSettings.imageTintList = primaryTint
-        binding.ivHomeSearchIcon.imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
-        binding.ivHomeDrawerIcon.imageTintList = primaryTint
         binding.ivDropRemove.imageTintList = primaryTint
         binding.ivDropOptions.imageTintList = primaryTint
 
@@ -1208,16 +1283,8 @@ class MainActivity : AppCompatActivity() {
         binding.tvDropOptions.setTextColor(theme.textColor)
         binding.tvDropOptions.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
 
-        binding.tvHomeSearchHint.setTextColor(theme.textSecondaryColor)
-        binding.tvHomeSearchHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, (15f * theme.textScale).coerceIn(12f, 22f))
-        binding.tvHomeSearchHint.typeface = theme.typeface ?: Typeface.DEFAULT
-
         binding.tvExecutorBadge.setTextColor(theme.accentColor)
         binding.tvExecutorBadge.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
-
-        binding.tvHomeDrawerLabel.setTextColor(theme.textColor)
-        binding.tvHomeDrawerLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, (13f * theme.textScale).coerceIn(11f, 20f))
-        binding.tvHomeDrawerLabel.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
 
         binding.tvHomeEmpty.setTextColor(theme.textColor)
         binding.tvHomeEmpty.typeface = theme.typeface ?: Typeface.DEFAULT
@@ -1228,18 +1295,19 @@ class MainActivity : AppCompatActivity() {
         noteEditorOverlayController.updateTheme(theme)
     }
 
-    private fun renderThemeBackground(bitmap: Bitmap?, scaleTypeKey: String) {
-        if (bitmap == null || bitmap.isRecycled) {
-            binding.ivThemeBackground.setImageDrawable(null)
-            binding.ivThemeBackground.visibility = View.GONE
-            return
-        }
-        binding.ivThemeBackground.scaleType = when (scaleTypeKey) {
-            ThemeBackgroundSpec.SCALE_FIT_CENTER -> ImageView.ScaleType.FIT_CENTER
-            else -> ImageView.ScaleType.CENTER_CROP
-        }
-        binding.ivThemeBackground.setImageBitmap(bitmap)
-        binding.ivThemeBackground.visibility = View.VISIBLE
+    private fun renderThemeBackground(
+        bitmap: Bitmap?,
+        scaleTypeKey: String,
+        focusX: Float = 0.5f,
+        focusY: Float = 0.5f
+    ) {
+        FocalCropHelper.applyBackground(
+            imageView = binding.ivThemeBackground,
+            bitmap = bitmap,
+            scaleTypeKey = scaleTypeKey,
+            focusX = focusX,
+            focusY = focusY
+        )
     }
 
     private fun beginInteractiveDrawerDrag() {

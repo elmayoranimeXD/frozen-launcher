@@ -9,6 +9,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.OverScroller
 import com.example.cache.AppIconCache
+import com.example.data.db.AppEntryEntity
 import com.example.theme.ResolvedFrostTheme
 import kotlin.math.abs
 
@@ -134,9 +135,14 @@ class DesktopPagerView @JvmOverloads constructor(
 
     fun attachedPageCount(): Int = activePages.size()
 
-    fun notifyIconsReady(readyPackages: Set<String>, iconCache: AppIconCache, theme: ResolvedFrostTheme) {
+    fun notifyIconsReady(
+        readyPackages: Set<String>,
+        iconCache: AppIconCache,
+        theme: ResolvedFrostTheme,
+        appsByPkg: Map<String, AppEntryEntity> = emptyMap()
+    ) {
         for (i in 0 until activePages.size()) {
-            activePages.valueAt(i).notifyIconsReady(readyPackages, iconCache, theme)
+            activePages.valueAt(i).notifyIconsReady(readyPackages, iconCache, theme, appsByPkg)
         }
     }
 

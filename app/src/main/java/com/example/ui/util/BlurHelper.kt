@@ -230,6 +230,59 @@ object BlurHelper {
         }
     }
 
+    /**
+     * Superficie cristal líquido azul para la Barra de apps:
+     * usa GlassCardDrawable cacheado con tono azulado translúcido (personalizable por tema vía
+     * colors.appBarTint y shapes.appBarCornerRadiusDp) y reflejo superior sutil sin RenderEffect ni animaciones.
+     */
+    fun applyBlueLiquidGlassSurface(
+        view: View,
+        theme: ResolvedFrostTheme,
+        cornerRadiusDp: Float = theme.appBarCornerRadiusDp
+    ) {
+        val density = view.resources.displayMetrics.density
+        val defaultBlue = if (theme.isDark) 0xFF145096.toInt() else 0xFF2884F0.toInt()
+        val customTint = theme.appBarTintColor
+        val tintColor = if (customTint != null) {
+            ColorUtils.blendARGB(theme.cardSurfaceColor, customTint, 0.72f)
+        } else {
+            ColorUtils.blendARGB(theme.cardSurfaceColor, defaultBlue, if (theme.isDark) 0.54f else 0.44f)
+        }
+        val customAlpha = customTint?.let { Color.alpha(it) }?.takeIf { it in 40..255 }
+        val liquidAlpha = customAlpha ?: (theme.widgetsAlpha * 0.88f).toInt().coerceIn(72, 218)
+        val borderHighlight = ColorUtils.setAlphaComponent(
+            0xFFD6EEFF.toInt(),
+            if (theme.isDark) 175 else 225
+        )
+        val borderBase = ColorUtils.setAlphaComponent(
+            0xFF8CC5FF.toInt(),
+            if (theme.isDark) 120 else 160
+        )
+
+        val drawable = GlassCardDrawable(
+            surfaceColor = tintColor,
+            alpha = liquidAlpha,
+            cornerRadiusPx = cornerRadiusDp * density,
+            borderWidthPx = maxOf(theme.glassBorderWidthDp, 1.25f) * density,
+            borderColor = borderBase,
+            borderHighlightColor = borderHighlight,
+            glowStrength = maxOf(theme.glassGlow, 0.65f),
+            isDark = theme.isDark,
+            widgetStyle = ThemeWidgetsSpec.STYLE_GLASS,
+            liquidHighlight = true
+        )
+        view.background = drawable
+        val elevationDp = if (theme.performanceProfile == PerformanceProfile.LIGHT) 3.5f else 7.5f
+        view.elevation = elevationDp * density
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val shadowAlpha = (theme.glassShadowAlpha * 255f).toInt().coerceIn(0, 180)
+            val shadowColor = ColorUtils.setAlphaComponent(0xFF0A2444.toInt(), shadowAlpha)
+            view.outlineAmbientShadowColor = shadowColor
+            view.outlineSpotShadowColor = shadowColor
+        }
+    }
+
     fun applyThemedSurfaceCard(
         view: View,
         surfaceColor: Int,
