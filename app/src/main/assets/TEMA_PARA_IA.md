@@ -155,6 +155,12 @@ El desenfoque nativo de ventana y contenido requiere **Android 12+** (en Android
 | `background.focusX` | `Float` | No | `0.0` .. `1.0` | `0.5` | Punto focal horizontal al recortar con `centerCrop` (`0.0` izquierda, `0.5` centro, `1.0` derecha). |
 | `background.focusY` | `Float` | No | `0.0` .. `1.0` | `0.5` | Punto focal vertical al recortar con `centerCrop` (`0.0` arriba, `0.5` centro, `1.0` abajo). |
 
+### 4.10. Iconos y grano cristalino (`icons`)
+
+| Campo | Tipo | Obligatorio | Rango permitido | Predeterminado | Descripción |
+| --- | --- | --- | --- | --- | --- |
+| `icons.glassGrain` | `Float` | No | `0.0` .. `0.08` | `0.03` | Opacidad del grano sutil monocromo sobre superficies de cristal (`0.0` desactivado; en perfil `light` se anula automáticamente a `0.0`). |
+
 ---
 
 ## 5. Perfiles de rendimiento, desenfoque y efectos de cristal
@@ -257,6 +263,9 @@ Frost Launcher combina las preferencias del tema con el perfil de rendimiento (`
   "background": {
     "imageFile": null,
     "scaleType": "centerCrop"
+  },
+  "icons": {
+    "glassGrain": 0.025
   }
 }
 ```
@@ -318,6 +327,9 @@ Frost Launcher combina las preferencias del tema con el perfil de rendimiento (`
   "background": {
     "imageFile": null,
     "scaleType": "centerCrop"
+  },
+  "icons": {
+    "glassGrain": 0.035
   }
 }
 ```
@@ -356,5 +368,6 @@ Responde OBLIGATORIAMENTE en este orden exacto:
 - [ ] `animations.drawerDurationMs`, `folderDurationMs`, `launchDurationMs` y `folderOpenDurationMs` están entre `0` y `600`.
 - [ ] `widgets.style` es `"glass"`, `"solid"` o `"minimal"`, y `animations.folderOpenStyle` es `"expand"`, `"spring"` o `"fade"`.
 - [ ] Si `background.imageFile` no es `null`, la imagen existe en esa ruta relativa dentro del ZIP, mide `<= 20 MB`, `<= 16384 px` por lado, `<= 120 MP` y es `.webp`/`.png`/`.jpg`/`.jpeg` (se optimizará a `background.webp` <= 1280 px). `focusX` y `focusY` son opcionales entre `0.0` y `1.0`.
+- [ ] Si incluyes `icons.glassGrain`, debe estar entre `0.0` y `0.08` (predeterminado `0.03`).
 - [ ] Si `typography.fontFile` no es `null`, el archivo existe en esa ruta relativa dentro del ZIP, mide `<= 2 MB` y es una fuente `.ttf` o `.otf` auténtica.
 - [ ] El ZIP completo tiene `<= 24` entradas, suma `<= 24 MB` descomprimido y **no contiene código ni ejecutables**.

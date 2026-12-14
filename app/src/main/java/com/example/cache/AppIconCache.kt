@@ -8,6 +8,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
@@ -17,7 +19,9 @@ import android.os.Process
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.ImageView
+import androidx.core.graphics.ColorUtils
 import com.example.crash.CrashReporter
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -93,7 +97,7 @@ class AppIconCache(
     private var placeholderCornerRadiusPx: Float = 14f * context.resources.displayMetrics.density
 
     private val diskCacheDir: File by lazy {
-        File(context.cacheDir, "frost_icons_v3_$iconSizePx").apply {
+        File(context.cacheDir, "frost_icons_v4_$iconSizePx").apply {
             if (!exists()) mkdirs()
         }
     }
@@ -114,6 +118,13 @@ class AppIconCache(
 
     init {
         loadDominantColorsFromDisk()
+        ioScope.launch {
+            try {
+                val legacyDir = File(context.cacheDir, "frost_icons_v3_$iconSizePx")
+                if (legacyDir.exists()) legacyDir.deleteRecursively()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     fun getPreloaded(packageName: String): Bitmap? =
@@ -518,25 +529,87 @@ class AppIconCache(
 
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             val src = drawable.bitmap
-            if (src.width > 0 && src.height > 0) {
-                val scaled = if (src.width == targetPx && src.height == targetPx) {
-                    src
-                } else {
-                    Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
-                }
-                return if (scaled.config == Bitmap.Config.ARGB_8888) {
-                    scaled.copy(Bitmap.Config.ARGB_8888, false) ?: scaled
-                } else {
-                    scaled
-                }
+            if (src.width > 0 && src.height > 0 && !src.isRecycled) {
+                return normalizeLegacyBitmap(src, targetPx)
             }
         }
 
-        val bitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
+        val rawBitmap = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        val rawCanvas = Canvas(rawBitmap)
         drawable.setBounds(0, 0, targetPx, targetPx)
-        drawable.draw(canvas)
-        return bitmap
+        drawable.draw(rawCanvas)
+        val normalized = normalizeLegacyBitmap(rawBitmap, targetPx)
+        if (normalized !== rawBitmap && !rawBitmap.isRecycled) {
+            rawBitmap.recycle()
+        }
+        return normalized
+    }
+
+    /**
+     * Normaliza iconos heredados (cajas cuadradas opacas o siluetas flotantes irregulares)
+     * dentro de una loseta uniforme para que compartan proporción y aire visual con iconos adaptativos.
+     */
+    internal fun normalizeLegacyBitmap(src: Bitmap, targetPx: Int): Bitmap {
+        val safeSrc = if (src.config == Bitmap.Config.HARDWARE) {
+            src.copy(Bitmap.Config.ARGB_8888, false) ?: return src
+        } else {
+            src
+        }
+        val sw = safeSrc.width.coerceAtLeast(1)
+        val sh = safeSrc.height.coerceAtLeast(1)
+
+        val insetX = (sw * 0.04f).toInt().coerceIn(0, (sw - 1).coerceAtLeast(0))
+        val insetY = (sh * 0.04f).toInt().coerceIn(0, (sh - 1).coerceAtLeast(0))
+        val corners = intArrayOf(
+            safeSrc.getPixel(insetX, insetY),
+            safeSrc.getPixel((sw - 1 - insetX).coerceAtLeast(0), insetY),
+            safeSrc.getPixel(insetX, (sh - 1 - insetY).coerceAtLeast(0)),
+            safeSrc.getPixel((sw - 1 - insetX).coerceAtLeast(0), (sh - 1 - insetY).coerceAtLeast(0))
+        )
+        val midEdges = intArrayOf(
+            safeSrc.getPixel(sw / 2, insetY),
+            safeSrc.getPixel(insetX, sh / 2),
+            safeSrc.getPixel((sw - 1 - insetX).coerceAtLeast(0), sh / 2),
+            safeSrc.getPixel(sw / 2, (sh - 1 - insetY).coerceAtLeast(0))
+        )
+
+        val opaqueCorners = corners.count { Color.alpha(it) >= 225 }
+        val opaqueMidEdges = midEdges.count { Color.alpha(it) >= 225 }
+
+        // Ya viene redondeado a sangre (esquinas transparentes + bordes centrales opacos)
+        val alreadyRoundedFullBleed = opaqueCorners == 0 && opaqueMidEdges >= 3
+        val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val srcRect = Rect(0, 0, sw, sh)
+
+        if (alreadyRoundedFullBleed) {
+            val dstRect = Rect(0, 0, targetPx, targetPx)
+            canvas.drawBitmap(safeSrc, srcRect, dstRect, paint)
+        } else if (opaqueCorners >= 3) {
+            // Caja cuadrada opaca heredada: conservamos su tono base suavizado y reducimos el contenido al 84%
+            val avgR = corners.map { Color.red(it) }.average().roundToInt().coerceIn(0, 255)
+            val avgG = corners.map { Color.green(it) }.average().roundToInt().coerceIn(0, 255)
+            val avgB = corners.map { Color.blue(it) }.average().roundToInt().coerceIn(0, 255)
+            val cornerBase = Color.rgb(avgR, avgG, avgB)
+            canvas.drawColor(ColorUtils.blendARGB(cornerBase, 0xFFF2F6FA.toInt(), 0.14f))
+            val margin = (targetPx * 0.08f).roundToInt().coerceAtLeast(1)
+            val dstRect = Rect(margin, margin, (targetPx - margin).coerceAtLeast(margin + 1), (targetPx - margin).coerceAtLeast(margin + 1))
+            canvas.drawBitmap(safeSrc, srcRect, dstRect, paint)
+        } else {
+            // Silueta suelta o con márgenes transparentes irregulares: loseta uniforme limpia al 78%
+            val dom = computeDominantColor(safeSrc)
+            val backing = ColorUtils.blendARGB(0xFFF3F7FB.toInt(), dom, 0.16f)
+            canvas.drawColor(backing)
+            val margin = (targetPx * 0.11f).roundToInt().coerceAtLeast(1)
+            val dstRect = Rect(margin, margin, (targetPx - margin).coerceAtLeast(margin + 1), (targetPx - margin).coerceAtLeast(margin + 1))
+            canvas.drawBitmap(safeSrc, srcRect, dstRect, paint)
+        }
+
+        if (safeSrc !== src && !safeSrc.isRecycled) {
+            safeSrc.recycle()
+        }
+        return out
     }
 
     /**

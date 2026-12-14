@@ -58,11 +58,25 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingHorizontal="24dp"
-        android:paddingTop="10dp"
+        android:paddingTop="8dp"
         android:paddingBottom="4dp"
         android:textColor="?attr/colorOnSurfaceVariant"
         android:textSize="12sp"
         tools:text="42 apps • 3 suspendidas" />
+
+    <TextView
+        android:id="@+id/tvDrawerEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="16dp"
+        android:gravity="center"
+        android:padding="24dp"
+        android:text="@string/drawer_empty_no_matches_default"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="14sp"
+        android:visibility="gone"
+        tools:visibility="visible" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvAllApps"
@@ -71,7 +85,7 @@
         android:layout_weight="1"
         android:clipToPadding="false"
         android:paddingHorizontal="12dp"
-        android:paddingTop="6dp"
+        android:paddingTop="8dp"
         android:paddingBottom="24dp" />
 
 </LinearLayout>

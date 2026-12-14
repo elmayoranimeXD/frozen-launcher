@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.GridLayoutManager
+import com.example.R
 import com.example.data.db.AppEntryEntity
 import com.example.data.prefs.PerformanceProfile
 import com.example.databinding.FragmentAppDrawerBinding
@@ -25,7 +26,10 @@ import com.example.theme.ResolvedFrostTheme
 import com.example.ui.LauncherViewModel
 import com.example.ui.common.AppGridAdapter
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostTypographySp
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.HapticHelper
+import com.example.ui.util.MotionHelper
 import kotlinx.coroutines.launch
 
 class AppDrawerFragment : Fragment() {
@@ -99,6 +103,7 @@ class AppDrawerFragment : Fragment() {
             HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
             vm.closeOverlay()
         }
+        MotionHelper.attachPressScaleFeedback(binding.btnDrawerBack) { vm.resolvedTheme.value }
 
         binding.btnDrawerClearSearch.setOnClickListener {
             _binding?.etDrawerSearch?.setText("")
@@ -151,16 +156,17 @@ class AppDrawerFragment : Fragment() {
 
     private fun applyThemeToDrawerChrome(theme: ResolvedFrostTheme) {
         val b = _binding ?: return
-        BlurHelper.applyThemedSurfaceCard(
+        BlurHelper.applyGlassSurface(
             view = b.drawerSearchCard,
-            surfaceColor = theme.cardSurfaceColor,
-            outlineColor = theme.outlineColor,
+            theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = theme.dockAlpha
+            alpha = maxOf(theme.drawerAlpha, 205).coerceIn(0, 255),
+            shadowElevationDp = 6f,
+            tier = GlassSurfaceTier.BASE
         )
         b.etDrawerSearch.setTextColor(theme.textColor)
         b.etDrawerSearch.setHintTextColor(theme.textSecondaryColor)
-        b.etDrawerSearch.setTextSize(TypedValue.COMPLEX_UNIT_SP, (15f * theme.textScale).coerceIn(12f, 22f))
+        b.etDrawerSearch.setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.BODY * theme.textScale).coerceIn(12f, 22f))
         b.etDrawerSearch.typeface = theme.typeface ?: Typeface.DEFAULT
 
         val iconTint = ColorStateList.valueOf(theme.textColor)
@@ -168,7 +174,12 @@ class AppDrawerFragment : Fragment() {
         b.btnDrawerClearSearch.imageTintList = iconTint
 
         b.tvDrawerStats.setTextColor(theme.textSecondaryColor)
+        b.tvDrawerStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.CAPTION * theme.textScale).coerceIn(10f, 18f))
         b.tvDrawerStats.typeface = theme.typeface ?: Typeface.DEFAULT
+
+        b.tvDrawerEmpty.setTextColor(theme.textSecondaryColor)
+        b.tvDrawerEmpty.setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.BODY * theme.textScale).coerceIn(12f, 20f))
+        b.tvDrawerEmpty.typeface = theme.typeface ?: Typeface.DEFAULT
 
         val targetAnimator = if (theme.performanceProfile == PerformanceProfile.LIGHT) {
             null
@@ -252,6 +263,16 @@ class AppDrawerFragment : Fragment() {
             "${filtered.size} apps • $suspendedCount suspendidas"
         } else {
             "${filtered.size} apps"
+        }
+        if (filtered.isEmpty()) {
+            b.tvDrawerEmpty.visibility = View.VISIBLE
+            b.tvDrawerEmpty.text = if (snapshot.isEmpty()) {
+                getString(R.string.drawer_empty_loading)
+            } else {
+                getString(R.string.drawer_empty_no_matches, query)
+            }
+        } else {
+            b.tvDrawerEmpty.visibility = View.GONE
         }
     }
 }

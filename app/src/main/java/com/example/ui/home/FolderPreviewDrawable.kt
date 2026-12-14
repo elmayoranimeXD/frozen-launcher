@@ -54,32 +54,33 @@ class FolderPreviewDrawable(
         val h = bounds.height().toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val folderAlpha = maxOf(theme.foldersAlpha, 185).coerceIn(0, 255)
+        val folderAlpha = maxOf(theme.foldersAlpha, 190).coerceIn(0, 255)
         if (theme.widgetStyle == ThemeWidgetsSpec.STYLE_GLASS) {
             val topColor = ColorUtils.setAlphaComponent(
-                ColorUtils.blendARGB(theme.cardSurfaceColor, Color.WHITE, (0.08f + theme.glassGlow * 0.16f).coerceIn(0f, 0.30f)),
+                ColorUtils.blendARGB(theme.cardSurfaceColor, Color.WHITE, (0.06f + theme.glassGlow * if (theme.isDark) 0.14f else 0.22f).coerceIn(0f, 0.30f)),
                 folderAlpha
             )
             val botColor = ColorUtils.setAlphaComponent(theme.cardSurfaceColor, folderAlpha)
             bgPaint.shader = LinearGradient(
                 bounds.left.toFloat(),
                 bounds.top.toFloat(),
-                bounds.right.toFloat(),
+                bounds.left.toFloat(),
                 bounds.bottom.toFloat(),
                 topColor,
                 botColor,
                 Shader.TileMode.CLAMP
             )
             if (borderPaint.strokeWidth > 0f) {
+                val topRim = if (theme.isDark) theme.glassBorderHighlightColor else theme.glassBorderColor
                 borderPaint.shader = LinearGradient(
                     bounds.left.toFloat(),
                     bounds.top.toFloat(),
-                    bounds.right.toFloat(),
+                    bounds.left.toFloat(),
                     bounds.bottom.toFloat(),
                     intArrayOf(
-                        theme.glassBorderHighlightColor,
+                        topRim,
                         theme.folderBorderColor,
-                        ColorUtils.setAlphaComponent(theme.folderBorderColor, 70)
+                        ColorUtils.setAlphaComponent(theme.folderBorderColor, 78)
                     ),
                     floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
@@ -152,8 +153,11 @@ class FolderPreviewDrawable(
         val startX = b.left + (w - totalGridW) * 0.5f
         val startY = b.top + (h - totalGridH) * 0.5f
 
-        val miniCorner = (theme.iconCornerRadiusDp * 0.36f * density)
-            .coerceIn(2f * density, cellSize * 0.35f)
+        val concentricMax = com.example.ui.util.concentricInnerRadiusDp(cornerPx / density, padH / density) * density
+        val miniCorner = minOf(
+            (theme.iconCornerRadiusDp * 0.36f * density).coerceIn(2f * density, cellSize * 0.35f),
+            concentricMax.coerceAtLeast(2f * density)
+        )
 
         val maxSlots = gridCols * gridRows
         val previewCount = minOf(maxSlots, apps.size)

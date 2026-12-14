@@ -187,8 +187,8 @@ object BlurHelper {
 
     /**
      * Aplica el estilo cristal a dock, widgets propios y ventanas de carpeta flotante:
-     * fondo translúcido, radio de esquina del tema, borde fino con degradado y brillo
-     * superior izquierdo, y sombra suave sin desenfoque por elemento.
+     * fondo translúcido, radio de esquina del tema, borde fino con degradado, brillo superior,
+     * grano sutil compartido y sombra suave creciente según el nivel de superficie.
      */
     fun applyGlassSurface(
         view: View,
@@ -198,7 +198,8 @@ object BlurHelper {
         borderColor: Int = theme.glassBorderColor,
         borderHighlightColor: Int = theme.glassBorderHighlightColor,
         borderWidthDp: Float = theme.glassBorderWidthDp,
-        shadowElevationDp: Float = 6f
+        shadowElevationDp: Float = 6f,
+        tier: GlassSurfaceTier = GlassSurfaceTier.BASE
     ) {
         val density = view.resources.displayMetrics.density
         val effectiveStyle = theme.widgetStyle
@@ -211,19 +212,31 @@ object BlurHelper {
             borderHighlightColor = borderHighlightColor,
             glowStrength = theme.glassGlow,
             isDark = theme.isDark,
-            widgetStyle = effectiveStyle
+            widgetStyle = effectiveStyle,
+            tier = tier,
+            glassGrainAlpha = theme.glassGrainAlpha
         )
         view.background = drawable
 
+        val tierElevationDp = when (tier) {
+            GlassSurfaceTier.BASE -> shadowElevationDp
+            GlassSurfaceTier.ELEVATED -> maxOf(shadowElevationDp, 10f)
+            GlassSurfaceTier.FLOATING -> maxOf(shadowElevationDp, 14f)
+        }
         val elevationDp = when {
-            effectiveStyle == ThemeWidgetsSpec.STYLE_MINIMAL -> shadowElevationDp * 0.35f
-            theme.performanceProfile == PerformanceProfile.LIGHT -> shadowElevationDp * 0.45f
-            else -> shadowElevationDp
+            effectiveStyle == ThemeWidgetsSpec.STYLE_MINIMAL -> tierElevationDp * 0.35f
+            theme.performanceProfile == PerformanceProfile.LIGHT -> tierElevationDp * 0.45f
+            else -> tierElevationDp
         }
         view.elevation = elevationDp * density
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val shadowAlpha = (theme.glassShadowAlpha * 255f).toInt().coerceIn(0, 180)
+            val tierShadowScale = when (tier) {
+                GlassSurfaceTier.BASE -> 1.0f
+                GlassSurfaceTier.ELEVATED -> 1.15f
+                GlassSurfaceTier.FLOATING -> 1.30f
+            }
+            val shadowAlpha = (theme.glassShadowAlpha * 255f * tierShadowScale).toInt().coerceIn(0, 200)
             val shadowColor = ColorUtils.setAlphaComponent(Color.BLACK, shadowAlpha)
             view.outlineAmbientShadowColor = shadowColor
             view.outlineSpotShadowColor = shadowColor
@@ -269,7 +282,9 @@ object BlurHelper {
             glowStrength = maxOf(theme.glassGlow, 0.65f),
             isDark = theme.isDark,
             widgetStyle = ThemeWidgetsSpec.STYLE_GLASS,
-            liquidHighlight = true
+            liquidHighlight = true,
+            tier = GlassSurfaceTier.BASE,
+            glassGrainAlpha = theme.glassGrainAlpha
         )
         view.background = drawable
         val elevationDp = if (theme.performanceProfile == PerformanceProfile.LIGHT) 3.5f else 7.5f
@@ -289,9 +304,32 @@ object BlurHelper {
         outlineColor: Int,
         cornerRadiusDp: Float,
         alpha: Int,
-        borderWidthDp: Float = 1f
+        borderWidthDp: Float = 1f,
+        isDark: Boolean = true,
+        tier: GlassSurfaceTier = GlassSurfaceTier.BASE,
+        glassGrainAlpha: Float = 0f
     ) {
         val density = view.resources.displayMetrics.density
+        if (tier != GlassSurfaceTier.BASE || glassGrainAlpha > 0.001f) {
+            val borderHighlight = ColorUtils.setAlphaComponent(
+                Color.WHITE,
+                if (isDark) 130 else 210
+            )
+            view.background = GlassCardDrawable(
+                surfaceColor = surfaceColor,
+                alpha = alpha,
+                cornerRadiusPx = cornerRadiusDp * density,
+                borderWidthPx = borderWidthDp * density,
+                borderColor = outlineColor,
+                borderHighlightColor = borderHighlight,
+                glowStrength = 0.42f,
+                isDark = isDark,
+                widgetStyle = ThemeWidgetsSpec.STYLE_GLASS,
+                tier = tier,
+                glassGrainAlpha = glassGrainAlpha
+            )
+            return
+        }
         val strokePx = if (borderWidthDp <= 0f) 0 else (borderWidthDp * density).toInt().coerceAtLeast(1)
         val drawable = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE

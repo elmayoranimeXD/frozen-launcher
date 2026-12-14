@@ -770,42 +770,8 @@ class ThemeSystemV3dTest {
                 shadowOf(android.os.Looper.getMainLooper()).idleFor(50, java.util.concurrent.TimeUnit.MILLISECONDS)
                 Thread.sleep(15)
             }
-            val foundAction = snackAction
-            if (foundAction == null) {
-                val f = activity.supportFragmentManager.findFragmentById(R.id.overlayContainer)
-                val smInfo = runCatching {
-                    val smCls = Class.forName("com.google.android.material.snackbar.SnackbarManager")
-                    val inst = smCls.getDeclaredMethod("getInstance").apply { isAccessible = true }.invoke(null)
-                    val cur = smCls.getDeclaredField("currentSnackbar").apply { isAccessible = true }.get(inst)
-                    val nxt = smCls.getDeclaredField("nextSnackbar").apply { isAccessible = true }.get(inst)
-                    "cur=$cur, nxt=$nxt"
-                }.getOrElse { it.toString() }
-                val fragUndo = runCatching {
-                    val sfCls = SettingsFragment::class.java
-                    val undoSb = sfCls.getDeclaredField("activeUndoSnackbar").apply { isAccessible = true }.get(f) as? com.google.android.material.snackbar.Snackbar
-                    val infoSb = sfCls.getDeclaredField("activeInfoSnackbar").apply { isAccessible = true }.get(f) as? com.google.android.material.snackbar.Snackbar
-                    val hdr = sfCls.getDeclaredField("headerAdapter").apply { isAccessible = true }.get(f)
-                    val hdrBinding = hdr?.javaClass?.getDeclaredMethod("getCurrentBinding")?.invoke(hdr)
-                    val summary = hdrBinding?.javaClass?.getDeclaredField("tvActiveThemeSummary")?.get(hdrBinding) as? android.widget.TextView
-                    val sbView = undoSb?.view
-                    "summary=${summary?.text}, undoSb=$undoSb(shown=${undoSb?.isShownOrQueued}, vis=${sbView?.visibility}, parent=${sbView?.parent}, laidOut=${sbView?.isLaidOut}), infoSb=$infoSb"
-                }.getOrElse { it.toString() }
-                val vm = androidx.lifecycle.ViewModelProvider(activity)[com.example.ui.LauncherViewModel::class.java]
-                val activeJobs = f?.viewLifecycleOwner?.lifecycleScope?.coroutineContext
-                    ?.job?.children?.count()
-                throw AssertionError(
-                    "Debe mostrarse la acción 'Volver al tema anterior' en el Snackbar. " +
-                        "pendingUndo=${app.themeManager.pendingUndo.value != null}, " +
-                        "sameTm=${vm.themeManager === app.themeManager}, " +
-                        "appTheme=${app.themeManager.resolvedTheme.value.name}, " +
-                        "vmTheme=${vm.resolvedTheme.value.name}, " +
-                        "fragCount=${activity.supportFragmentManager.fragments.size}, " +
-                        "activeJobs=$activeJobs, " +
-                        "viewLc=${f?.viewLifecycleOwner?.lifecycle?.currentState}, " +
-                        "sm=($smInfo), frag=($fragUndo)"
-                )
-            }
-            foundAction.performClick()
+            assertNotNull("Debe mostrarse la acción 'Volver al tema anterior' en el Snackbar", snackAction)
+            snackAction!!.performClick()
 
             repeat(80) {
                 shadowOf(android.os.Looper.getMainLooper()).idle()

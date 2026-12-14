@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -30,6 +32,7 @@ import com.example.data.db.FolderEntity
 import com.example.data.prefs.FrostPreferences
 import com.example.data.prefs.PerformanceProfile
 import com.example.databinding.ActivityMainBinding
+import com.example.monitor.FramePerformanceMonitor
 import com.example.monitor.SharedWidgetTicker
 import com.example.monitor.SystemTelemetryProvider
 import com.example.monitor.SystemTelemetrySnapshot
@@ -60,7 +63,11 @@ import com.example.ui.home.NoteEditorOverlayController
 import com.example.ui.home.SwipeUpHomeLayout
 import com.example.ui.settings.SettingsFragment
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostDialogStyler
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.HapticHelper
+import com.example.ui.util.MotionHelper
+import com.example.ui.util.showFrostThemed
 import com.example.util.LaunchTimingLogger
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -85,6 +92,9 @@ class MainActivity : AppCompatActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
     private val app: FrostLauncherApp get() = application as FrostLauncherApp
+
+    override val defaultViewModelProviderFactory: androidx.lifecycle.ViewModelProvider.Factory
+        get() = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory(application)
 
     private var currentPrefs = FrostPreferences()
     private var currentTheme = ResolvedFrostTheme()
@@ -408,21 +418,25 @@ class MainActivity : AppCompatActivity() {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             viewModel.openDrawer(focusSearch = false)
         }
+        MotionHelper.attachPressScaleFeedback(binding.homeDockBar.homeDrawerHandle) { currentTheme }
 
         binding.btnHomeSettings.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             viewModel.openSettings()
         }
+        MotionHelper.attachPressScaleFeedback(binding.btnHomeSettings) { currentTheme }
 
         binding.btnHomeReorganize.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             actionsController.triggerReorganizeWithPreview()
         }
+        MotionHelper.attachPressScaleFeedback(binding.btnHomeReorganize) { currentTheme }
 
         binding.btnHomeEmergencyUnsuspend.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             actionsController.triggerEmergencyUnsuspendAll()
         }
+        MotionHelper.attachPressScaleFeedback(binding.btnHomeEmergencyUnsuspend) { currentTheme }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val wm = getSystemService(WINDOW_SERVICE) as? WindowManager
@@ -450,6 +464,7 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         latestTelemetry = captureCurrentTelemetry()
         widgetTicker.onStart()
+        FramePerformanceMonitor.start(window)
         updateTickerVisibility()
     }
 
@@ -472,6 +487,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        FramePerformanceMonitor.stop(window)
         widgetTicker.onStop()
         actionsController.cancelLaunchAnimation()
         super.onStop()
@@ -653,6 +669,12 @@ class MainActivity : AppCompatActivity() {
                         handleActionEvent(event)
                     }
                 }
+
+                launch {
+                    viewModel.folderCreatedEvents.collect {
+                        HapticHelper.folderCreated(binding.mainRoot, currentPrefs.hapticsEnabled)
+                    }
+                }
             }
         }
     }
@@ -688,7 +710,8 @@ class MainActivity : AppCompatActivity() {
                         iconCache = app.iconCache,
                         theme = currentTheme,
                         rowsCount = snapshot.rows,
-                        globalFolderTitleScale = currentPrefs.folderTitleTextScale
+                        globalFolderTitleScale = currentPrefs.folderTitleTextScale,
+                        rowIndex = tile.row
                     )
                     tileView.setOnClickListener { v ->
                         exitWidgetResizeMode()
@@ -812,7 +835,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showWidgetContextMenu(tile: DesktopTileModel.WidgetTile) {
@@ -871,7 +894,7 @@ class MainActivity : AppCompatActivity() {
                 actions.getOrNull(which)?.invoke()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showAppBarAddAppsDialog(tile: DesktopTileModel.WidgetTile) {
@@ -920,6 +943,7 @@ class MainActivity : AppCompatActivity() {
             setSelection(text?.length ?: 0)
             hint = "Tu frase para el reloj"
             setSingleLine()
+            FrostDialogStyler.styleEditText(this, currentTheme)
         }
         val container = LinearLayout(this).apply {
             setPadding(48, 20, 48, 8)
@@ -932,7 +956,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.updateWidgetClockPhrase(tile.id, input.text.toString())
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun enterWidgetResizeMode(widgetId: String) {
@@ -1023,7 +1047,7 @@ class MainActivity : AppCompatActivity() {
                 actions.getOrNull(which)?.invoke()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showFolderCustomizationDialog(folderWithApps: FolderWithApps) {
@@ -1067,7 +1091,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton(R.string.close, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showMinimizedSpanPicker(folder: FolderEntity) {
@@ -1096,7 +1120,7 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showFloatingWindowPresetPicker(folder: FolderEntity) {
@@ -1118,7 +1142,7 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showFolderSortModePicker(folder: FolderEntity) {
@@ -1134,7 +1158,7 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showFolderTitleScalePicker(folder: FolderEntity) {
@@ -1160,7 +1184,7 @@ class MainActivity : AppCompatActivity() {
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun promptRenameFolder(tile: DesktopTileModel.FolderTile) {
@@ -1168,6 +1192,7 @@ class MainActivity : AppCompatActivity() {
             setText(tile.folder.name)
             setSelection(tile.folder.name.length)
             setSingleLine()
+            FrostDialogStyler.styleEditText(this, currentTheme)
         }
         val container = LinearLayout(this).apply {
             setPadding(48, 20, 48, 8)
@@ -1180,7 +1205,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.renameFolder(tile.folder.id, input.text.toString())
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun showAddIconsForFolder(folderWithApps: FolderWithApps) {
@@ -1202,7 +1227,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyResolvedThemeToHome(theme: ResolvedFrostTheme) {
-        binding.homeWallpaperScrim.setBackgroundColor(theme.homeScrimColor)
+        val baseScrimRgb = theme.homeScrimColor and 0x00FFFFFF
+        val baseScrimAlpha = Color.alpha(theme.homeScrimColor).coerceIn(24, 140)
+        val bands = theme.backgroundBandLuminance
+        val stopAlphas = intArrayOf(
+            (baseScrimAlpha + ((bands.top - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152),
+            (baseScrimAlpha + ((bands.middle - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152),
+            (baseScrimAlpha + ((bands.bottom - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152)
+        )
+        binding.homeWallpaperScrim.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                (stopAlphas[0] shl 24) or baseScrimRgb,
+                (stopAlphas[1] shl 24) or baseScrimRgb,
+                (stopAlphas[2] shl 24) or baseScrimRgb
+            )
+        )
         renderThemeBackground(
             bitmap = viewModel.activeBackgroundBitmap.value,
             scaleTypeKey = theme.backgroundScaleType,
@@ -1218,57 +1258,65 @@ class MainActivity : AppCompatActivity() {
             view = binding.dropZoneRemove,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = maxOf(theme.dockAlpha, 224).coerceIn(0, 255),
-            shadowElevationDp = 8f
+            alpha = maxOf(theme.dockAlpha, 230).coerceIn(0, 255),
+            shadowElevationDp = 12f,
+            tier = GlassSurfaceTier.FLOATING
         )
         BlurHelper.applyGlassSurface(
             view = binding.dropZoneOptions,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = maxOf(theme.dockAlpha, 224).coerceIn(0, 255),
-            shadowElevationDp = 8f
+            alpha = maxOf(theme.dockAlpha, 230).coerceIn(0, 255),
+            shadowElevationDp = 12f,
+            tier = GlassSurfaceTier.FLOATING
         )
         BlurHelper.applyGlassSurface(
             view = binding.btnHomeReorganize,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = theme.dockAlpha,
-            shadowElevationDp = 5f
+            shadowElevationDp = 5f,
+            tier = GlassSurfaceTier.BASE
         )
         BlurHelper.applyGlassSurface(
             view = binding.btnHomeEmergencyUnsuspend,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = theme.dockAlpha,
-            shadowElevationDp = 5f
+            shadowElevationDp = 5f,
+            tier = GlassSurfaceTier.BASE
         )
         BlurHelper.applyGlassSurface(
             view = binding.btnHomeSettings,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = theme.dockAlpha,
-            shadowElevationDp = 5f
+            shadowElevationDp = 5f,
+            tier = GlassSurfaceTier.BASE
         )
         BlurHelper.applyGlassSurface(
             view = binding.safeModeBanner,
             theme = theme,
             cornerRadiusDp = theme.folderCornerRadiusDp.coerceAtMost(24f),
-            alpha = maxOf(theme.dockAlpha, 224).coerceIn(0, 255),
-            shadowElevationDp = 6f
+            alpha = maxOf(theme.dockAlpha, 230).coerceIn(0, 255),
+            shadowElevationDp = 10f,
+            tier = GlassSurfaceTier.FLOATING
         )
         BlurHelper.applyGlassSurface(
             view = binding.tvHomeEmpty,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = maxOf(theme.dockAlpha, 215).coerceIn(0, 255),
-            shadowElevationDp = 5f
+            shadowElevationDp = 6f,
+            tier = GlassSurfaceTier.BASE
         )
         BlurHelper.applyGlassSurface(
             view = binding.launchingProgressPill,
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = 238,
-            shadowElevationDp = 8f
+            shadowElevationDp = 12f,
+            tier = GlassSurfaceTier.FLOATING
         )
 
         val primaryTint = ColorStateList.valueOf(theme.textColor)
@@ -1359,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
             val scale = 1f - clamped * 0.03f
             binding.homeContent.scaleX = scale
             binding.homeContent.scaleY = scale
+            binding.homeContent.alpha = 1f - clamped * 0.08f
         }
         NoOpVisualEffectsHook.onDrawerPullProgress(clamped, currentTheme.performanceProfile)
     }
@@ -1372,13 +1421,15 @@ class MainActivity : AppCompatActivity() {
         if (shouldOpen) {
             renderedOverlay = OverlayScreen.DRAWER
             viewModel.openDrawer(focusSearch = false)
+            MotionHelper.setDesktopReceded(binding.homeContent, receded = true, theme = currentTheme)
             binding.overlayContainer.animate()
                 .translationY(0f)
                 .setDuration(durationMs)
                 .setInterpolator(DecelerateInterpolator())
                 .withEndAction {
                     isInteractiveDraggingDrawer = false
-                    resetInteractiveHomeTransforms()
+                    binding.overlayContainer.translationY = 0f
+                    binding.overlayScrim.alpha = 1f
                 }
                 .start()
             binding.overlayScrim.animate()
@@ -1386,6 +1437,7 @@ class MainActivity : AppCompatActivity() {
                 .setDuration(durationMs)
                 .start()
         } else {
+            MotionHelper.setDesktopReceded(binding.homeContent, receded = false, theme = currentTheme)
             binding.overlayContainer.animate()
                 .translationY(containerHeight)
                 .setDuration(durationMs)
@@ -1413,8 +1465,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetInteractiveHomeTransforms() {
+        binding.homeContent.animate().cancel()
         binding.homeContent.scaleX = 1f
         binding.homeContent.scaleY = 1f
+        binding.homeContent.alpha = 1f
         binding.overlayScrim.alpha = 1f
         binding.overlayContainer.translationY = 0f
     }
@@ -1450,12 +1504,14 @@ class MainActivity : AppCompatActivity() {
     private fun renderOverlay(state: OverlayState) {
         val visible = state.screen != OverlayScreen.NONE
         applyOverlayVisualBlur(visible, state.screen)
+        MotionHelper.setDesktopReceded(binding.homeContent, receded = visible, theme = currentTheme)
 
         if (state.screen == renderedOverlay) {
             return
         }
         renderedOverlay = state.screen
-        resetInteractiveHomeTransforms()
+        binding.overlayScrim.alpha = 1f
+        binding.overlayContainer.translationY = 0f
 
         val fm = supportFragmentManager
         val existingDrawer = fm.findFragmentByTag("drawer") as? AppDrawerFragment

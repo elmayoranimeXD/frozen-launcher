@@ -9,6 +9,7 @@
     android:paddingBottom="24dp">
 
     <View
+        android:id="@+id/sheetDragHandle"
         android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
@@ -73,10 +74,11 @@
     </LinearLayout>
 
     <View
+        android:id="@+id/sheetDivider"
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginBottom="8dp"
-        android:alpha="0.12"
+        android:alpha="0.14"
         android:background="?attr/colorOnSurface" />
 
     <TextView

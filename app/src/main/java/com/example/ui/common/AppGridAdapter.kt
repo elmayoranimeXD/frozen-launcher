@@ -1,8 +1,6 @@
 package com.example.ui.common
 
 import android.content.res.ColorStateList
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.LayoutInflater
@@ -15,6 +13,9 @@ import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.databinding.ItemAppGridBinding
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.AppStateStyler
+import com.example.ui.util.FrostTypographySp
+import com.example.ui.util.MotionHelper
 
 class AppGridAdapter(
     private val iconCache: AppIconCache
@@ -23,7 +24,6 @@ class AppGridAdapter(
     companion object {
         const val PAYLOAD_ICON_READY = "payload_icon_ready"
         const val PAYLOAD_THEME_CHANGED = "payload_app_theme_changed"
-        private const val BASE_LABEL_SP = 12f
     }
 
     class ListenerHolder {
@@ -110,10 +110,6 @@ class AppGridAdapter(
         }
     }
 
-    private val suspendedFilter = ColorMatrixColorFilter(
-        ColorMatrix().apply { setSaturation(0.18f) }
-    )
-
     init {
         setHasStableIds(true)
     }
@@ -150,7 +146,7 @@ class AppGridAdapter(
             parent,
             false
         )
-        return AppViewHolder(binding, iconCache, suspendedFilter)
+        return AppViewHolder(binding, iconCache)
     }
 
     override fun onBindViewHolder(holder: AppViewHolder, position: Int) {
@@ -189,8 +185,7 @@ class AppGridAdapter(
      */
     class AppViewHolder(
         private val binding: ItemAppGridBinding,
-        private val iconCache: AppIconCache,
-        private val suspendedFilter: ColorMatrixColorFilter
+        private val iconCache: AppIconCache
     ) : RecyclerView.ViewHolder(binding.root) {
 
         private var boundApp: AppEntryEntity? = null
@@ -198,8 +193,12 @@ class AppGridAdapter(
         private var lastLabel: String? = null
         private var lastSuspendedState: Boolean? = null
         private var appliedThemeSignature: Int = 0
+        private var latestTheme: ResolvedFrostTheme = ResolvedFrostTheme()
 
         init {
+            binding.root.isFocusable = true
+            AppStateStyler.attachFocusFeedback(binding.root) { latestTheme }
+            MotionHelper.attachPressScaleFeedback(binding.root) { latestTheme }
             binding.root.setOnClickListener { view ->
                 val app = boundApp ?: return@setOnClickListener
                 currentListeners?.onAppClick?.invoke(app, view)
@@ -220,24 +219,21 @@ class AppGridAdapter(
                 lastLabel = app.label
             }
 
+            applyTheme(theme)
+
             if (lastSuspendedState != app.isSuspended) {
                 lastSuspendedState = app.isSuspended
-                if (app.isSuspended) {
-                    binding.ivAppIcon.colorFilter = suspendedFilter
-                    binding.ivAppIcon.alpha = 0.60f
-                    binding.tvAppLabel.alpha = 0.72f
-                    binding.ivSuspendedBadge.visibility = View.VISIBLE
-                    binding.root.contentDescription = "${app.label}, congelada"
-                } else {
-                    binding.ivAppIcon.clearColorFilter()
-                    binding.ivAppIcon.alpha = 1.0f
-                    binding.tvAppLabel.alpha = 1.0f
-                    binding.ivSuspendedBadge.visibility = View.GONE
-                    binding.root.contentDescription = app.label
-                }
+                AppStateStyler.applyIconState(
+                    iconView = binding.ivAppIcon,
+                    labelView = binding.tvAppLabel,
+                    badgeView = binding.ivSuspendedBadge,
+                    containerView = binding.root,
+                    state = AppStateStyler.stateForApp(isSuspended = app.isSuspended),
+                    theme = theme
+                )
+                binding.root.contentDescription = if (app.isSuspended) "${app.label}, congelada" else app.label
             }
 
-            applyTheme(theme)
             iconCache.bindIcon(binding.ivAppIcon, app.packageName)
         }
 
@@ -249,6 +245,7 @@ class AppGridAdapter(
         }
 
         fun applyTheme(theme: ResolvedFrostTheme) {
+            latestTheme = theme
             val sig = (theme.textColor * 31 + theme.textScale.toBits()) * 31 +
                 theme.iconCornerRadiusDp.toBits() * 31 +
                 (theme.typeface?.hashCode() ?: 0) * 31 +
@@ -257,7 +254,7 @@ class AppGridAdapter(
             appliedThemeSignature = sig
 
             binding.tvAppLabel.setTextColor(theme.textColor)
-            binding.tvAppLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, BASE_LABEL_SP * theme.textScale)
+            binding.tvAppLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, FrostTypographySp.ICON_LABEL * theme.textScale)
             binding.tvAppLabel.typeface = theme.typeface ?: Typeface.DEFAULT
             binding.ivSuspendedBadge.imageTintList = ColorStateList.valueOf(theme.accentColor)
             iconCache.applyIconCornerOutline(binding.ivAppIcon, theme.iconCornerRadiusDp)

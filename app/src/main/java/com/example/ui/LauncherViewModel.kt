@@ -182,6 +182,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _actionEvents = MutableSharedFlow<LauncherActionEvent>(extraBufferCapacity = 16)
     val actionEvents: SharedFlow<LauncherActionEvent> = _actionEvents.asSharedFlow()
 
+    private val _folderCreatedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val folderCreatedEvents: SharedFlow<Unit> = _folderCreatedEvents.asSharedFlow()
+
     fun openDrawer(focusSearch: Boolean = false) {
         _openFolderId.value = null
         CrashReporter.recordAction(if (focusSearch) "Abrir cajón (búsqueda)" else "Abrir cajón")
@@ -302,6 +305,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                         cols = grid.columns,
                                         rows = grid.rows
                                     )
+                                    _folderCreatedEvents.tryEmit(Unit)
                                 }
                                 is DesktopTileModel.FolderTile -> {
                                     CrashReporter.recordAction("Meter ${draggedTile.app.packageName} en carpeta ${occupant.folder.name}")
@@ -407,6 +411,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                                 cols = grid.columns,
                                 rows = grid.rows
                             )
+                            _folderCreatedEvents.tryEmit(Unit)
                         }
                         is DesktopTileModel.FolderTile -> {
                             if (occupant.folder.id != payload.sourceFolderId) {

@@ -6,6 +6,8 @@ import android.util.TypedValue
 import com.example.databinding.ViewHomeDockBinding
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostTypographySp
+import com.example.ui.util.GlassSurfaceTier
 
 /**
  * Helper compartido para aplicar el estilo de tema al dock real (`view_home_dock.xml`)
@@ -19,13 +21,14 @@ object DockThemeStyler {
             theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
             alpha = theme.dockAlpha,
-            shadowElevationDp = 8f
+            shadowElevationDp = 8f,
+            tier = GlassSurfaceTier.BASE
         )
         dockBinding.ivHomeDrawerIcon.imageTintList = ColorStateList.valueOf(theme.textColor)
         dockBinding.tvHomeDrawerLabel.setTextColor(theme.textColor)
         dockBinding.tvHomeDrawerLabel.setTextSize(
             TypedValue.COMPLEX_UNIT_SP,
-            (13f * theme.textScale).coerceIn(11f, 20f)
+            (FrostTypographySp.WIDGET_TITLE * theme.textScale).coerceIn(11f, 20f)
         )
         dockBinding.tvHomeDrawerLabel.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
     }

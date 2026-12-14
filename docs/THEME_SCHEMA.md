@@ -67,3 +67,4 @@ mi_tema.zip
 | `background.scaleType` | `String` | `"centerCrop"` \| `"fitCenter"` | Escalado de la imagen de fondo opcional. |
 | `background.focusX` *(opcional)* | `Float` | `0.0` .. `1.0` | Punto focal horizontal en `centerCrop` (`0.0` izquierda, `0.5` centro, `1.0` derecha). |
 | `background.focusY` *(opcional)* | `Float` | `0.0` .. `1.0` | Punto focal vertical en `centerCrop` (`0.0` arriba, `0.5` centro, `1.0` abajo). |
+| `icons.glassGrain` *(opcional)* | `Float` | `0.0` .. `0.08` | Opacidad del grano sutil monocromo en superficies de cristal (`0.03` por defecto; `0.0` en perfil Ligero). |

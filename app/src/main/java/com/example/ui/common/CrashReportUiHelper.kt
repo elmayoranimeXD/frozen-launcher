@@ -6,40 +6,56 @@ import android.graphics.Typeface
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.example.FrostLauncherApp
 import com.example.R
-import com.example.crash.CrashReportFile
 import com.example.crash.CrashReporter
 import com.example.crash.PreviousErrorNotice
+import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 
 object CrashReportUiHelper {
 
+    private fun resolveTheme(context: Context, explicit: ResolvedFrostTheme?): ResolvedFrostTheme {
+        return explicit
+            ?: (context.applicationContext as? FrostLauncherApp)?.themeManager?.resolvedTheme?.value
+            ?: ResolvedFrostTheme()
+    }
+
     fun showPreviousErrorNoticeDialog(
         context: Context,
-        notice: PreviousErrorNotice
+        notice: PreviousErrorNotice,
+        theme: ResolvedFrostTheme? = null
     ) {
+        val activeTheme = resolveTheme(context, theme)
         MaterialAlertDialogBuilder(context)
             .setTitle(notice.title)
             .setMessage(
                 "Se guardó un reporte local del fallo anterior:\n\n${notice.summary}\n\nArchivo: ${notice.reportFile.name}"
             )
             .setPositiveButton("Ver") { _, _ ->
-                showReportContentDialog(context, notice.reportFile)
+                showReportContentDialog(context, notice.reportFile, activeTheme)
             }
             .setNegativeButton("Compartir") { _, _ ->
                 shareReport(context, notice.reportFile)
             }
             .setNeutralButton(R.string.close, null)
-            .show()
+            .showFrostThemed(activeTheme)
     }
 
-    fun showReportContentDialog(context: Context, file: File) {
+    fun showReportContentDialog(
+        context: Context,
+        file: File,
+        theme: ResolvedFrostTheme? = null
+    ) {
+        val activeTheme = resolveTheme(context, theme)
         val text = CrashReporter.readReportText(file)
         val tv = TextView(context).apply {
             this.text = text
             textSize = 11f
             typeface = Typeface.MONOSPACE
+            setTextColor(activeTheme.textColor)
             setTextIsSelectable(true)
             val pad = (16 * context.resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
@@ -54,7 +70,7 @@ object CrashReportUiHelper {
                 shareReport(context, file)
             }
             .setNegativeButton(R.string.close, null)
-            .show()
+            .showFrostThemed(activeTheme)
     }
 
     fun shareReport(context: Context, file: File) {

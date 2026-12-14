@@ -12,6 +12,9 @@ import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.databinding.DialogFolderAddIconsBinding
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.BlurHelper
+import com.example.ui.util.concentricInnerRadiusDp
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
@@ -91,6 +94,16 @@ object FolderAddIconsDialogHelper {
             setItemViewCacheSize(24)
         }
 
+        BlurHelper.applyThemedSurfaceCard(
+            view = binding.llPickerSearchCard,
+            surfaceColor = theme.surfaceColor,
+            outlineColor = theme.outlineColor,
+            cornerRadiusDp = concentricInnerRadiusDp(theme.floatingFolderCornerRadiusDp, 16f).coerceAtLeast(12f),
+            alpha = maxOf(theme.settingsAlpha, 195).coerceIn(0, 255),
+            borderWidthDp = 1f,
+            isDark = theme.isDark
+        )
+        binding.ivPickerSearchIcon.imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
         binding.etPickerSearch.setTextColor(theme.textColor)
         binding.etPickerSearch.setHintTextColor(theme.textSecondaryColor)
         binding.switchHideInFolders.setTextColor(theme.textColor)
@@ -126,6 +139,6 @@ object FolderAddIconsDialogHelper {
                 onApplySelection(selected.toSet())
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(theme)
     }
 }

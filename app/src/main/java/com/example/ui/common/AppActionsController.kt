@@ -25,9 +25,17 @@ import com.example.data.prefs.PerformanceProfile
 import com.example.databinding.SheetAppContextBinding
 import com.example.exec.CommandResult
 import com.example.monitor.DetectedDisabledApp
+import android.content.res.ColorStateList
+import android.util.TypedValue
+import androidx.core.graphics.ColorUtils
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostDialogStyler
+import com.example.ui.util.FrostTypographySp
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.HapticHelper
+import com.example.ui.util.concentricInnerRadiusDp
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -192,38 +200,66 @@ class AppActionsController(
         }
 
         val theme = currentTheme
-        BlurHelper.applyThemedSurfaceCard(
+        BlurHelper.applyGlassSurface(
             view = binding.root,
-            surfaceColor = theme.cardSurfaceColor,
-            outlineColor = theme.outlineColor,
-            cornerRadiusDp = theme.folderCornerRadiusDp,
-            alpha = maxOf(theme.settingsAlpha, 232).coerceIn(0, 255)
+            theme = theme,
+            cornerRadiusDp = theme.floatingFolderCornerRadiusDp,
+            alpha = maxOf(theme.settingsAlpha, 232).coerceIn(0, 255),
+            borderColor = theme.folderBorderColor,
+            borderHighlightColor = theme.glassBorderHighlightColor,
+            borderWidthDp = maxOf(theme.folderBorderWidthDp, theme.glassBorderWidthDp),
+            shadowElevationDp = 16f,
+            tier = GlassSurfaceTier.FLOATING
         )
+        binding.sheetDragHandle.setBackgroundColor(theme.outlineColor)
+        binding.sheetDivider.setBackgroundColor(theme.outlineColor)
+
         app.iconCache.applyIconCornerOutline(binding.ivSheetAppIcon, theme.iconCornerRadiusDp)
         app.iconCache.bindIcon(binding.ivSheetAppIcon, entry.packageName)
         binding.tvSheetAppName.text = entry.label
         binding.tvSheetAppName.setTextColor(theme.textColor)
         binding.tvSheetAppName.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+        binding.tvSheetAppName.setTextSize(TypedValue.COMPLEX_UNIT_SP, FrostTypographySp.WIDGET_TITLE * theme.textScale)
         binding.tvSheetPackage.text = entry.packageName
         binding.tvSheetPackage.setTextColor(theme.textSecondaryColor)
         binding.tvSheetPackage.typeface = theme.typeface ?: Typeface.DEFAULT
+        binding.tvSheetPackage.setTextSize(TypedValue.COMPLEX_UNIT_SP, FrostTypographySp.CAPTION * theme.textScale)
+
+        val pillRadius = concentricInnerRadiusDp(theme.floatingFolderCornerRadiusDp, 16f).coerceAtLeast(10f)
+        BlurHelper.applyThemedSurfaceCard(
+            view = binding.tvSheetStatusPill,
+            surfaceColor = ColorUtils.setAlphaComponent(theme.accentColor, 34),
+            outlineColor = ColorUtils.setAlphaComponent(theme.accentColor, 96),
+            cornerRadiusDp = pillRadius,
+            alpha = 255,
+            borderWidthDp = 1f,
+            isDark = theme.isDark
+        )
         binding.tvSheetStatusPill.setTextColor(theme.accentColor)
         binding.tvSheetStatusPill.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+        binding.tvSheetStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, FrostTypographySp.CAPTION * theme.textScale)
+
+        val bodySp = FrostTypographySp.BODY * theme.textScale
         listOf(
             binding.actionFreezeNow,
-            binding.actionUnfreezePermanent,
             binding.actionChangeMode,
             binding.actionToggleDesktop,
             binding.actionMoveFolder,
             binding.actionAutoSuspendToggle,
             binding.actionBringToFront,
             binding.actionSendToBack,
-            binding.actionAppInfo,
-            binding.actionUninstall
+            binding.actionAppInfo
         ).forEach { btn ->
             btn.setTextColor(theme.textColor)
             btn.typeface = theme.typeface ?: Typeface.DEFAULT
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
         }
+        binding.actionUnfreezePermanent.setTextColor(theme.accentColor)
+        binding.actionUnfreezePermanent.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+        binding.actionUnfreezePermanent.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
+        binding.actionUninstall.setTextColor(if (theme.isDark) 0xFFFF6B6B.toInt() else 0xFFC62828.toInt())
+        binding.actionUninstall.typeface = theme.typeface ?: Typeface.DEFAULT
+        binding.actionUninstall.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySp)
 
         val isProtected = app.safetyBlocklist.isProtected(entry.packageName)
         val modeLabel = when (entry.freezeModeOverride) {
@@ -420,7 +456,7 @@ class AppActionsController(
                 ).show()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     fun showImportDisabledAppsDialog(
@@ -469,7 +505,7 @@ class AppActionsController(
             .setOnCancelListener {
                 onDismissed()
             }
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     private fun openAppInfo(packageName: String) {
@@ -518,7 +554,7 @@ class AppActionsController(
                     }
                 }
                 .setNegativeButton(R.string.cancel, null)
-                .show()
+                .showFrostThemed(currentTheme)
         }
     }
 
@@ -526,6 +562,7 @@ class AppActionsController(
         val input = EditText(activity).apply {
             hint = "Nombre de la carpeta"
             setSingleLine()
+            FrostDialogStyler.styleEditText(this, currentTheme)
         }
         val container = LinearLayout(activity).apply {
             setPadding(48, 20, 48, 8)
@@ -550,7 +587,7 @@ class AppActionsController(
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(currentTheme)
     }
 
     fun triggerReorganizeWithPreview() {
@@ -632,7 +669,7 @@ class AppActionsController(
                     }.show()
                 }
                 .setNegativeButton(R.string.cancel, null)
-                .show()
+                .showFrostThemed(currentTheme)
         }
     }
 

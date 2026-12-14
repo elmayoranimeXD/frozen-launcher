@@ -13,7 +13,9 @@ import com.example.data.prefs.DefaultSuspendTiming
 import com.example.data.prefs.SuspendCommandMethod
 import com.example.databinding.ItemSuspendAppBinding
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.AppStateStyler
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.GlassSurfaceTier
 
 data class SuspendRowItem(
     val entry: AppEntryEntity,
@@ -197,6 +199,12 @@ class SuspendListAdapter(
             binding.tvSuspendAppName.text = app.label
             binding.ivSuspendFrozenDot.visibility = if (app.isSuspended) View.VISIBLE else View.GONE
             applyTheme(theme)
+            AppStateStyler.applyIconState(
+                iconView = binding.ivSuspendAppIcon,
+                labelView = binding.tvSuspendAppName,
+                state = AppStateStyler.stateForApp(isSuspended = app.isSuspended),
+                theme = theme
+            )
             iconCache.bindIcon(binding.ivSuspendAppIcon, app.packageName)
 
             binding.cbSelectSuspendApp.visibility =
@@ -251,6 +259,8 @@ class SuspendListAdapter(
             sig = sig * 31 + theme.textColor
             sig = sig * 31 + theme.iconCornerRadiusDp.toBits()
             sig = sig * 31 + (theme.typeface?.hashCode() ?: 0)
+            sig = sig * 31 + if (theme.isDark) 1 else 0
+            sig = sig * 31 + theme.glassGrainAlpha.toBits()
             if (appliedThemeSignature == sig) return
             appliedThemeSignature = sig
 
@@ -259,7 +269,10 @@ class SuspendListAdapter(
                 surfaceColor = theme.cardSurfaceColor,
                 outlineColor = theme.outlineColor,
                 cornerRadiusDp = theme.folderCornerRadiusDp.coerceAtMost(24f),
-                alpha = theme.settingsAlpha
+                alpha = theme.settingsAlpha,
+                isDark = theme.isDark,
+                tier = GlassSurfaceTier.BASE,
+                glassGrainAlpha = theme.glassGrainAlpha
             )
             binding.tvSuspendAppName.setTextColor(theme.textColor)
             binding.tvSuspendAppName.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD

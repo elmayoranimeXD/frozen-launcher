@@ -27,6 +27,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import androidx.core.graphics.ColorUtils
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
@@ -35,9 +36,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.BuildConfig
 import com.example.FrostLauncherApp
 import com.example.R
 import com.example.crash.CrashReporter
+import com.example.monitor.FramePerformanceMonitor
 import com.example.data.db.AppEntryEntity
 import com.example.data.prefs.DefaultSuspendTiming
 import com.example.data.prefs.ExecutorPreference
@@ -63,7 +66,11 @@ import com.example.theme.ThemeValidationReport
 import com.example.ui.LauncherViewModel
 import com.example.ui.common.CrashReportUiHelper
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostDialogStyler
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.HapticHelper
+import com.example.ui.util.MotionHelper
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
@@ -337,16 +344,29 @@ class SettingsFragment : Fragment() {
         b.tvSettingsTitle.setTextColor(theme.textColor)
         b.tvSettingsTitle.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
         b.btnSettingsBack.imageTintList = ColorStateList.valueOf(theme.textColor)
+        MotionHelper.attachPressScaleFeedback(b.btnSettingsBack) { viewModel.resolvedTheme.value }
 
-        BlurHelper.applyThemedSurfaceCard(
+        BlurHelper.applyGlassSurface(
             view = b.layoutBatchActions,
-            surfaceColor = theme.cardSurfaceColor,
-            outlineColor = theme.outlineColor,
+            theme = theme,
             cornerRadiusDp = theme.dockCornerRadiusDp,
-            alpha = maxOf(theme.settingsAlpha, 232).coerceIn(0, 255)
+            alpha = maxOf(theme.settingsAlpha, 232).coerceIn(0, 255),
+            shadowElevationDp = 12f,
+            tier = GlassSurfaceTier.FLOATING
         )
+        val regularTf = theme.typeface ?: Typeface.DEFAULT
+        val boldTf = theme.typeface ?: Typeface.DEFAULT_BOLD
         b.tvBatchSelectionCount.setTextColor(theme.accentColor)
-        b.tvBatchSelectionCount.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
+        b.tvBatchSelectionCount.typeface = boldTf
+        listOf(b.btnBatchSelectAll, b.btnBatchCancel).forEach { btn ->
+            btn.setTextColor(theme.textColor)
+            btn.typeface = regularTf
+        }
+        listOf(b.btnBatchMode, b.btnBatchTiming, b.btnBatchException).forEach { btn ->
+            btn.setTextColor(theme.textColor)
+            btn.typeface = boldTf
+            btn.strokeColor = ColorStateList.valueOf(theme.outlineColor)
+        }
 
         val targetAnimator = if (theme.performanceProfile == PerformanceProfile.LIGHT) {
             null
@@ -371,8 +391,9 @@ class SettingsFragment : Fragment() {
             vm.requestReorganize()
         }
 
-        hb.chipGroupTheme.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupTheme.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val mode = when (checkedIds.first()) {
                 R.id.chipThemeLight -> ThemeMode.LIGHT
                 R.id.chipThemeDark -> ThemeMode.DARK
@@ -383,22 +404,25 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        hb.switchBlur.setOnCheckedChangeListener { _, isChecked ->
+        hb.switchBlur.setOnCheckedChangeListener { btn, isChecked ->
             if (isBindingPrefs) return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
             viewLifecycleOwner.lifecycleScope.launch {
                 app.preferencesRepository.setBlurEnabled(isChecked)
             }
         }
 
-        hb.switchHaptics.setOnCheckedChangeListener { _, isChecked ->
+        hb.switchHaptics.setOnCheckedChangeListener { btn, isChecked ->
             if (isBindingPrefs) return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, isChecked)
             viewLifecycleOwner.lifecycleScope.launch {
                 app.preferencesRepository.setHapticsEnabled(isChecked)
             }
         }
 
-        hb.chipGroupPerformanceProfile.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupPerformanceProfile.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val profile = when (checkedIds.first()) {
                 R.id.chipProfileLight -> PerformanceProfile.LIGHT
                 R.id.chipProfileFull -> PerformanceProfile.FULL
@@ -466,8 +490,17 @@ class SettingsFragment : Fragment() {
             shareCurrentThemeTemplate()
         }
 
-        hb.chipGroupDesktopCols.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.btnOpenStyleGallery.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+        hb.btnOpenStyleGallery.setOnClickListener {
+            if (!BuildConfig.DEBUG || !isAdded) return@setOnClickListener
+            val ctx = context ?: return@setOnClickListener
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            StyleGalleryDialogHelper.show(ctx, vm.resolvedTheme.value, application.iconCache)
+        }
+
+        hb.chipGroupDesktopCols.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val cols = when (checkedIds.first()) {
                 R.id.chipCols3 -> 3
                 R.id.chipCols5 -> 5
@@ -477,8 +510,9 @@ class SettingsFragment : Fragment() {
             vm.updateDesktopGridSize(cols, vm.preferences.value.desktopRows)
         }
 
-        hb.chipGroupDesktopRows.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupDesktopRows.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val rows = when (checkedIds.first()) {
                 R.id.chipRows4 -> 4
                 R.id.chipRows5 -> 5
@@ -489,8 +523,9 @@ class SettingsFragment : Fragment() {
             vm.updateDesktopGridSize(vm.preferences.value.desktopColumns, rows)
         }
 
-        hb.chipGroupDefaultFolderSize.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupDefaultFolderSize.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val (sx, sy) = when (checkedIds.first()) {
                 R.id.chipFolderSize2x1 -> 2 to 1
                 R.id.chipFolderSize2x2 -> 2 to 2
@@ -515,9 +550,10 @@ class SettingsFragment : Fragment() {
             }
         })
 
-        hb.switchAllowWidgetOverlap.setOnCheckedChangeListener { _, isChecked ->
+        hb.switchAllowWidgetOverlap.setOnCheckedChangeListener { btn, isChecked ->
             if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
             val ctx = context ?: return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
             if (isChecked) {
                 viewLifecycleOwner.lifecycleScope.launch {
                     app.preferencesRepository.setAllowWidgetOverlap(true)
@@ -541,14 +577,15 @@ class SettingsFragment : Fragment() {
                                 }
                             }
                             .setNegativeButton(R.string.cancel, null)
-                            .show()
+                            .showFrostThemed(vm.resolvedTheme.value)
                     }
                 }
             }
         }
 
-        hb.chipGroupExecutor.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupExecutor.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val pref = when (checkedIds.first()) {
                 R.id.chipExecRoot -> ExecutorPreference.ROOT
                 R.id.chipExecShizuku -> ExecutorPreference.SHIZUKU
@@ -561,8 +598,9 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        hb.chipGroupMethod.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupMethod.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             val method = if (checkedIds.first() == R.id.chipMethodSuspend) {
                 SuspendCommandMethod.PM_SUSPEND
             } else {
@@ -573,8 +611,9 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        hb.chipGroupDefaultTiming.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupDefaultTiming.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             when (checkedIds.first()) {
                 R.id.chipTimingClose -> viewLifecycleOwner.lifecycleScope.launch {
                     app.preferencesRepository.setDefaultSuspendTiming(DefaultSuspendTiming.ON_CLOSE)
@@ -599,8 +638,9 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        hb.chipGroupScreenOffTiming.setOnCheckedStateChangeListener { _, checkedIds ->
+        hb.chipGroupScreenOffTiming.setOnCheckedStateChangeListener { group, checkedIds ->
             if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
             when (checkedIds.first()) {
                 R.id.chipScreenOffOff -> viewLifecycleOwner.lifecycleScope.launch {
                     app.preferencesRepository.setScreenOffSuspendTiming(ScreenOffSuspendTiming.OFF)
@@ -657,9 +697,10 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        hb.switchAllowSystemApps.setOnCheckedChangeListener { _, isChecked ->
+        hb.switchAllowSystemApps.setOnCheckedChangeListener { btn, isChecked ->
             if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
             val ctx = context ?: return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
             if (isChecked) {
                 isBindingPrefs = true
                 hb.switchAllowSystemApps.isChecked = false
@@ -676,7 +717,7 @@ class SettingsFragment : Fragment() {
                         }
                     }
                     .setNegativeButton(R.string.cancel, null)
-                    .show()
+                    .showFrostThemed(vm.resolvedTheme.value)
             } else {
                 viewLifecycleOwner.lifecycleScope.launch {
                     application.preferencesRepository.setAllowSystemAppsInSuspendList(false)
@@ -783,14 +824,28 @@ class SettingsFragment : Fragment() {
         hb.tvActiveThemeSummary.text =
             "Tema activo: ${resolved.name} (v${resolved.version}) • Perfil: ${resolved.performanceProfile.labelEs}"
 
-        val pssKb = CrashReporter.getCurrentPssKb()
+        hb.btnOpenStyleGallery.visibility = if (BuildConfig.DEBUG) View.VISIBLE else View.GONE
+
+        val perf = FramePerformanceMonitor.snapshot()
+        val pssKb = perf.pssKb
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024f * 1024f)
+        val framesPart = if (perf.totalFrames > 0L) {
+            String.format(
+                java.util.Locale.US,
+                " • Frames lentos: %d/%d (%.1f%%)",
+                perf.slowFrames,
+                perf.totalFrames,
+                perf.slowFramePercent
+            )
+        } else {
+            ""
+        }
         val pssText = if (pssKb > 0) {
             val pssMb = pssKb / 1024f
-            String.format("Memoria PSS del proceso: %.1f MB • Heap Java: %.1f MB", pssMb, usedMb)
+            String.format(java.util.Locale.US, "Memoria PSS: %.1f MB • Heap: %.1f MB%s", pssMb, usedMb, framesPart)
         } else {
-            String.format("Heap Java en uso: %.1f MB", usedMb)
+            String.format(java.util.Locale.US, "Heap Java en uso: %.1f MB%s", usedMb, framesPart)
         }
         hb.tvThemePssStats.text = pssText
 
@@ -860,7 +915,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun handleImportThemeUri(uri: Uri) {
@@ -939,6 +994,7 @@ class SettingsFragment : Fragment() {
             setPadding(pad, (12 * density).roundToInt(), pad, (6 * density).roundToInt())
         }
 
+        val activeTheme = viewModel.resolvedTheme.value
         val jsonInput = EditText(ctx).apply {
             hint = getString(R.string.theme_paste_json_hint)
             inputType = InputType.TYPE_CLASS_TEXT or
@@ -949,6 +1005,8 @@ class SettingsFragment : Fragment() {
             minLines = 6
             maxLines = 12
             gravity = Gravity.TOP or Gravity.START
+            FrostDialogStyler.styleEditText(this, activeTheme)
+            typeface = Typeface.MONOSPACE
         }
         container.addView(jsonInput)
 
@@ -958,6 +1016,8 @@ class SettingsFragment : Fragment() {
             com.google.android.material.R.attr.materialButtonOutlinedStyle
         ).apply {
             text = getString(R.string.theme_paste_from_clipboard)
+            setTextColor(activeTheme.textColor)
+            strokeColor = ColorStateList.valueOf(activeTheme.outlineColor)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -977,12 +1037,15 @@ class SettingsFragment : Fragment() {
         val tvBgStatus = TextView(ctx).apply {
             text = getString(R.string.theme_optional_bg_none)
             textSize = 12f
+            setTextColor(activeTheme.textSecondaryColor)
             setPadding(0, (10 * density).roundToInt(), 0, (4 * density).roundToInt())
         }
         container.addView(tvBgStatus)
 
         val btnPickBg = MaterialButton(ctx).apply {
             text = getString(R.string.theme_choose_optional_bg)
+            setTextColor(activeTheme.onAccentColor)
+            backgroundTintList = ColorStateList.valueOf(activeTheme.accentColor)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1044,7 +1107,7 @@ class SettingsFragment : Fragment() {
             .setOnDismissListener {
                 onJsonBgPickedCallback = null
             }
-            .show()
+            .showFrostThemed(activeTheme)
     }
 
     private fun presentStagedThemePreview(staged: StagedThemePreview) {
@@ -1102,9 +1165,11 @@ class SettingsFragment : Fragment() {
         val spinner = ProgressBar(ctx).apply {
             isIndeterminate = true
         }
+        val activeTheme = viewModel.resolvedTheme.value
         val tv = TextView(ctx).apply {
             text = initialMessage
             textSize = 14f
+            setTextColor(activeTheme.textColor)
             setPadding((16 * density).roundToInt(), 0, 0, 0)
         }
         row.addView(spinner)
@@ -1115,7 +1180,10 @@ class SettingsFragment : Fragment() {
             .setView(row)
             .setCancelable(false)
             .create()
-            .also { it.show() }
+            .also {
+                it.show()
+                FrostDialogStyler.style(it, activeTheme)
+            }
     }
 
     private fun updateThemeProcessingProgress(message: String) {
@@ -1144,12 +1212,14 @@ class SettingsFragment : Fragment() {
             ).formatForUserAndAi() + "\n\nDetalle: ${err.message ?: "Error desconocido"}"
         }
 
+        val activeTheme = viewModel.resolvedTheme.value
         val density = resources.displayMetrics.density
         val pad = (18 * density).roundToInt()
         val body = TextView(ctx).apply {
             text = formattedText
             typeface = Typeface.MONOSPACE
             textSize = 12f
+            setTextColor(activeTheme.textColor)
             setTextIsSelectable(true)
             setPadding(pad, (12 * density).roundToInt(), pad, (8 * density).roundToInt())
         }
@@ -1168,7 +1238,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.close, null)
-            .show()
+            .showFrostThemed(activeTheme)
     }
 
     private fun copyAiInstructionsToClipboard() {
@@ -1356,14 +1426,37 @@ class SettingsFragment : Fragment() {
         }
         hb.btnDeleteAllReports.isEnabled = reports.isNotEmpty()
 
+        val theme = viewModel.resolvedTheme.value
+        val regularTf = theme.typeface ?: Typeface.DEFAULT
+        val boldTf = theme.typeface ?: Typeface.DEFAULT_BOLD
+        hb.tvSafeModeDetails.setTextColor(theme.textColor)
+        hb.tvSafeModeDetails.typeface = regularTf
+
         val container = hb.llCrashReportsList
         container.removeAllViews()
         val inflater = LayoutInflater.from(ctx)
         for (report in reports) {
             val rowBinding = ItemCrashReportRowBinding.inflate(inflater, container, false)
+            BlurHelper.applyThemedSurfaceCard(
+                view = rowBinding.root,
+                surfaceColor = theme.surfaceColor,
+                outlineColor = theme.outlineColor,
+                cornerRadiusDp = 12f,
+                alpha = maxOf(theme.settingsAlpha, 190).coerceIn(0, 255),
+                isDark = theme.isDark
+            )
             rowBinding.tvReportName.text = report.name
+            rowBinding.tvReportName.setTextColor(theme.textColor)
+            rowBinding.tvReportName.typeface = boldTf
             rowBinding.tvReportMeta.text =
                 "${CrashReportUiHelper.formatDate(report.lastModifiedMillis)} • ${CrashReportUiHelper.formatSize(report.sizeBytes)} • Tocar para ver"
+            rowBinding.tvReportMeta.setTextColor(theme.textSecondaryColor)
+            rowBinding.tvReportMeta.typeface = regularTf
+            rowBinding.btnShareReport.setTextColor(theme.textColor)
+            rowBinding.btnShareReport.typeface = boldTf
+            rowBinding.btnShareReport.backgroundTintList = ColorStateList.valueOf(
+                ColorUtils.setAlphaComponent(theme.accentColor, if (theme.isDark) 44 else 32)
+            )
             rowBinding.root.setOnClickListener {
                 val clickCtx = context ?: return@setOnClickListener
                 CrashReportUiHelper.showReportContentDialog(clickCtx, report.file)
@@ -1711,7 +1804,7 @@ class SettingsFragment : Fragment() {
             .setTitle("Lista de bloqueo protegida")
             .setMessage("Estas aplicaciones nunca pueden congelarse ni suspenderse para evitar dejar el teléfono inutilizable:\n\n$entries")
             .setPositiveButton(R.string.close, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun showAddAppPickerDialog() {
@@ -1743,7 +1836,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun showBatchModeDialog() {
@@ -1776,7 +1869,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun showBatchTimingDialog() {
@@ -1809,7 +1902,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun applyBatchTiming(targets: List<String>, modeOverride: Int, customSeconds: Int) {
@@ -1852,7 +1945,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun showPerAppTimingDialog(entry: AppEntryEntity) {
@@ -1883,7 +1976,7 @@ class SettingsFragment : Fragment() {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(viewModel.resolvedTheme.value)
     }
 
     private fun updateAppTiming(packageName: String, modeOverride: Int, customSeconds: Int) {
@@ -1901,10 +1994,12 @@ class SettingsFragment : Fragment() {
         onSaved: (Int) -> Unit
     ) {
         val ctx = context ?: return
+        val activeTheme = viewModel.resolvedTheme.value
         val input = EditText(ctx).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(initialSeconds.toString())
             hint = "Segundos ($minSeconds–$maxSeconds)"
+            FrostDialogStyler.styleEditText(this, activeTheme)
         }
         val container = LinearLayout(ctx).apply {
             setPadding(48, 20, 48, 8)
@@ -1919,6 +2014,6 @@ class SettingsFragment : Fragment() {
                 onSaved(secs)
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(activeTheme)
     }
 }

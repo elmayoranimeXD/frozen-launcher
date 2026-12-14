@@ -115,4 +115,11 @@
     <string name="widget_app_bar_reorder">Reordenar o quitar apps</string>
     <string name="widget_app_bar_empty">Toca para añadir apps</string>
     <string name="widget_app_bar_limit_reached">Máximo 8 apps en la barra.</string>
+
+    <!-- v3g Dirección de arte y Galería de estilo -->
+    <string name="drawer_empty_no_matches_default">Sin resultados en el cajón.</string>
+    <string name="drawer_empty_no_matches">Sin coincidencias para «%1$s».</string>
+    <string name="drawer_empty_loading">Cargando aplicaciones instaladas…</string>
+    <string name="settings_open_style_gallery">Galería de estilo (Debug)</string>
+    <string name="style_gallery_title">Galería de estilo (Debug)</string>
 </resources>

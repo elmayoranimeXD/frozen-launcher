@@ -5,12 +5,14 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.ImageView
+import androidx.core.graphics.ColorUtils
 import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.theme.ResolvedFrostTheme
@@ -254,13 +256,16 @@ class DesktopDragController(
                     callbacks.onOpenContextMenu(payload, anchor)
                 } else if (payload is DragPayload.FolderApp && !exitedFolder) {
                     if (showedInFolder) {
+                        HapticHelper.drop(hostView, callbacks.isHapticsEnabled())
                         callbacks.onFolderInternalDragEnd(payload.sourceFolderId, commit = true)
                     }
                 } else if (dropOverRemove) {
+                    HapticHelper.drop(hostView, callbacks.isHapticsEnabled())
                     callbacks.onRemoveFromDesktop(payload)
                 } else if (dropOverOptions) {
                     callbacks.onOpenContextMenu(payload, anchor)
                 } else if (dropPage >= 0 && dropCol >= 0 && dropRow >= 0) {
+                    HapticHelper.drop(hostView, callbacks.isHapticsEnabled())
                     callbacks.onDropOnCell(payload, dropPage, dropCol, dropRow)
                 }
                 return true
@@ -369,9 +374,16 @@ class DesktopDragController(
             }
         }
 
-        ghostIcon.scaleX = 1.10f
-        ghostIcon.scaleY = 1.10f
-        ghostIcon.alpha = 0.92f
+        val density = hostView.resources.displayMetrics.density
+        ghostIcon.scaleX = 1.06f
+        ghostIcon.scaleY = 1.06f
+        ghostIcon.alpha = 0.94f
+        ghostIcon.elevation = 14f * density
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val shadowColor = ColorUtils.setAlphaComponent(Color.BLACK, 140)
+            ghostIcon.outlineAmbientShadowColor = shadowColor
+            ghostIcon.outlineSpotShadowColor = shadowColor
+        }
         ghostIcon.visibility = View.VISIBLE
         positionGhost(rawX, rawY)
     }
@@ -504,10 +516,15 @@ class DesktopDragController(
         pagerView.currentVisiblePageView()?.clearDropHighlight()
 
         sourceAnchorView?.alpha = 1f
+        sourceAnchorView?.scaleX = 1f
+        sourceAnchorView?.scaleY = 1f
         sourceAnchorView = null
         activePayload = null
 
         ghostIcon.animate().cancel()
+        ghostIcon.scaleX = 1f
+        ghostIcon.scaleY = 1f
+        ghostIcon.elevation = 0f
         ghostIcon.visibility = View.GONE
         ghostIcon.setImageDrawable(ColorDrawable(Color.TRANSPARENT))
         ghostSoftwareBitmap?.recycle()

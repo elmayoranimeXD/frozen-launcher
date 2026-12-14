@@ -110,6 +110,8 @@ class ThemeManager(
     private var cachedTypefaceThemeId: String? = null
     private var cachedTypeface: Typeface? = null
     private var cachedBackgroundThemeId: String? = null
+    private var cachedLuminanceThemeId: String? = null
+    private var cachedBandLuminance: BackgroundBandLuminance? = null
     private var latestSystemNightMode: Boolean = isSystemNightActive()
 
     @Volatile
@@ -228,6 +230,10 @@ class ThemeManager(
                     reloadInstalledThemesSync()
                     // Forzar recarga si se actualizó un tema con el mismo id
                     if (cachedBackgroundThemeId == finalId) cachedBackgroundThemeId = null
+                    if (cachedLuminanceThemeId == finalId) {
+                        cachedLuminanceThemeId = null
+                        cachedBandLuminance = null
+                    }
                     if (cachedTypefaceThemeId == finalId) cachedTypefaceThemeId = null
                     applyThemeById(finalId)
                 } finally {
@@ -414,6 +420,10 @@ class ThemeManager(
         typeface: Typeface?,
         previewBgPath: String? = null
     ): ResolvedFrostTheme {
+        val previewBands = previewBgPath?.let { path ->
+            val file = File(path)
+            ThemePackageManager.loadOrComputeBandLuminance(file.parentFile, file)
+        }
         return resolveSpecToTheme(
             spec = spec,
             typeface = typeface,
@@ -421,7 +431,8 @@ class ThemeManager(
             themeModeOverride = spec.mode,
             performanceProfileOverride = spec.animations.profile,
             blurEnabledOverride = spec.blur.enabled,
-            textScaleOverride = spec.typography.textScale
+            textScaleOverride = spec.typography.textScale,
+            customBandLuminance = previewBands
         )
     }
 
@@ -497,24 +508,40 @@ class ThemeManager(
         } else {
             null
         }
-        if (bgPath == null) {
+        val customBands: BackgroundBandLuminance? = if (bgPath == null) {
             if (_activeBackgroundBitmap.value != null) {
                 _activeBackgroundBitmap.value = null
             }
             cachedBackgroundThemeId = spec.id
-        } else if (cachedBackgroundThemeId != spec.id || _activeBackgroundBitmap.value == null) {
-            val bgFile = File(bgPath)
-            val decoded = withContext(Dispatchers.IO) {
-                ThemePackageManager.decodeSampledBackground(bgFile)
+            cachedLuminanceThemeId = spec.id
+            cachedBandLuminance = null
+            null
+        } else {
+            val needBgDecode = cachedBackgroundThemeId != spec.id || _activeBackgroundBitmap.value == null
+            if (needBgDecode) {
+                val bgFile = File(bgPath)
+                val decoded = withContext(Dispatchers.IO) {
+                    ThemePackageManager.decodeSampledBackground(bgFile)
+                }
+                cachedBackgroundThemeId = spec.id
+                _activeBackgroundBitmap.value = decoded
+                if (decoded == null) {
+                    CrashReporter.recordThemeFailureReport(
+                        appContext,
+                        spec.id,
+                        "La imagen de fondo '${spec.background.imageFile}' no pudo decodificarse; mostrando wallpaper."
+                    )
+                }
             }
-            cachedBackgroundThemeId = spec.id
-            _activeBackgroundBitmap.value = decoded
-            if (decoded == null) {
-                CrashReporter.recordThemeFailureReport(
-                    appContext,
-                    spec.id,
-                    "La imagen de fondo '${spec.background.imageFile}' no pudo decodificarse; mostrando wallpaper."
-                )
+            if (cachedLuminanceThemeId != spec.id || cachedBandLuminance == null) {
+                val bands = withContext(Dispatchers.IO) {
+                    ThemePackageManager.loadOrComputeBandLuminance(activeEntry.installDir, File(bgPath))
+                }
+                cachedLuminanceThemeId = spec.id
+                cachedBandLuminance = bands
+                bands
+            } else {
+                cachedBandLuminance
             }
         }
 
@@ -525,7 +552,8 @@ class ThemeManager(
             themeModeOverride = prefs.themeMode,
             performanceProfileOverride = prefs.performanceProfile,
             blurEnabledOverride = prefs.blurEnabled,
-            textScaleOverride = prefs.desktopTextScale
+            textScaleOverride = prefs.desktopTextScale,
+            customBandLuminance = customBands
         )
         _resolvedTheme.value = resolved
     }
@@ -537,7 +565,8 @@ class ThemeManager(
         themeModeOverride: ThemeMode,
         performanceProfileOverride: PerformanceProfile,
         blurEnabledOverride: Boolean,
-        textScaleOverride: Float
+        textScaleOverride: Float,
+        customBandLuminance: BackgroundBandLuminance? = null
     ): ResolvedFrostTheme {
         val isDark = when (themeModeOverride) {
             ThemeMode.DARK -> true
@@ -564,35 +593,58 @@ class ThemeManager(
             if (isDark) 0.06f else 0.35f
         )
 
-        val textSecondaryColor = ColorUtils.blendARGB(textColor, surfaceColor, 0.32f)
-        val outlineColor = ColorUtils.setAlphaComponent(textColor, if (isDark) 42 else 36)
+        val textSecondaryColor = ColorUtils.blendARGB(
+            textColor,
+            surfaceColor,
+            if (isDark) 0.32f else 0.22f
+        )
+        val outlineColor = if (isDark) {
+            ColorUtils.setAlphaComponent(textColor, 44)
+        } else {
+            ColorUtils.setAlphaComponent(
+                ColorUtils.blendARGB(textColor, 0xFF1A2530.toInt(), 0.35f),
+                56
+            )
+        }
         val folderBorderColor = when (val fb = spec.colors.folderBorder) {
             null -> outlineColor
-            ThemeColorSource.Wallpaper -> ColorUtils.setAlphaComponent(accentColor, if (isDark) 110 else 86)
+            ThemeColorSource.Wallpaper -> ColorUtils.setAlphaComponent(accentColor, if (isDark) 110 else 92)
             is ThemeColorSource.Fixed -> fb.argb
         }
         val glassBorderColor = when (val gb = spec.colors.glassBorder) {
-            null -> ColorUtils.setAlphaComponent(
-                if (isDark) Color.WHITE else ColorUtils.blendARGB(Color.WHITE, accentColor, 0.22f),
-                if (isDark) 62 else 115
-            )
-            ThemeColorSource.Wallpaper -> ColorUtils.setAlphaComponent(
-                ColorUtils.blendARGB(Color.WHITE, accentColor, 0.45f),
-                if (isDark) 86 else 128
-            )
+            null -> if (isDark) {
+                ColorUtils.setAlphaComponent(Color.WHITE, 64)
+            } else {
+                ColorUtils.setAlphaComponent(
+                    ColorUtils.blendARGB(0xFF1A2530.toInt(), accentColor, 0.28f),
+                    78
+                )
+            }
+            ThemeColorSource.Wallpaper -> if (isDark) {
+                ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.WHITE, accentColor, 0.45f), 88)
+            } else {
+                ColorUtils.setAlphaComponent(ColorUtils.blendARGB(0xFF1A2530.toInt(), accentColor, 0.48f), 96)
+            }
             is ThemeColorSource.Fixed -> gb.argb
         }
         val glowStrength = spec.shapes.glassGlow.coerceIn(0f, 1f)
-        val glassBorderHighlightColor = ColorUtils.setAlphaComponent(
-            ColorUtils.blendARGB(glassBorderColor, Color.WHITE, (0.55f + glowStrength * 0.45f).coerceIn(0f, 1f)),
-            (110 + glowStrength * 125f).toInt().coerceIn(40, 245)
-        )
+        val glassBorderHighlightColor = if (isDark) {
+            ColorUtils.setAlphaComponent(
+                ColorUtils.blendARGB(glassBorderColor, Color.WHITE, (0.55f + glowStrength * 0.45f).coerceIn(0f, 1f)),
+                (110 + glowStrength * 125f).toInt().coerceIn(40, 245)
+            )
+        } else {
+            ColorUtils.setAlphaComponent(
+                ColorUtils.blendARGB(Color.WHITE, glassBorderColor, 0.08f),
+                (185 + glowStrength * 55f).toInt().coerceIn(140, 248)
+            )
+        }
         val homeScrimColor = when (val scrimSrc = spec.colors.scrim) {
             is ThemeColorSource.Fixed -> ColorUtils.setAlphaComponent(
                 scrimSrc.argb,
                 Color.alpha(scrimSrc.argb).coerceIn(24, 140)
             )
-            ThemeColorSource.Wallpaper -> if (isDark) 0x3608121B else 0x240A1520
+            ThemeColorSource.Wallpaper -> if (isDark) 0x3608121B else 0x280A1520
         }
         val appBarTintColor: Int? = when (val appBarSrc = spec.colors.appBarTint) {
             null -> null
@@ -610,6 +662,13 @@ class ThemeManager(
             performanceProfileOverride == PerformanceProfile.BALANCED -> spec.blur.maxRadiusPx.coerceAtMost(48)
             else -> spec.blur.maxRadiusPx
         }
+        val glassGrainAlpha = when (performanceProfileOverride) {
+            PerformanceProfile.LIGHT -> 0f
+            PerformanceProfile.BALANCED -> (spec.icons.glassGrain * 0.67f).coerceIn(0f, ThemeJsonCodec.MAX_GLASS_GRAIN)
+            PerformanceProfile.FULL -> spec.icons.glassGrain.coerceIn(0f, ThemeJsonCodec.MAX_GLASS_GRAIN)
+        }
+        val resolvedBandLuminance = customBandLuminance
+            ?: LuminanceAnalyzer.fromWallpaperColors(wallpaperColorResolver.wallpaperColors.value, isDark)
         val durationMultiplier = when (performanceProfileOverride) {
             PerformanceProfile.LIGHT -> 0.45f
             PerformanceProfile.BALANCED -> 1.0f
@@ -669,6 +728,8 @@ class ThemeManager(
             backgroundScaleType = spec.background.scaleType,
             backgroundFocusX = spec.background.focusX.coerceIn(0f, 1f),
             backgroundFocusY = spec.background.focusY.coerceIn(0f, 1f),
+            glassGrainAlpha = glassGrainAlpha,
+            backgroundBandLuminance = resolvedBandLuminance,
             allowParallaxHook = performanceProfileOverride == PerformanceProfile.FULL,
             allowParticlesHook = performanceProfileOverride == PerformanceProfile.FULL
         )

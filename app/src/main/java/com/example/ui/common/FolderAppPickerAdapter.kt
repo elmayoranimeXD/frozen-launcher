@@ -1,11 +1,8 @@
 package com.example.ui.common
 
 import android.content.res.ColorStateList
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.view.LayoutInflater
-import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -14,6 +11,7 @@ import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.databinding.ItemFolderPickerRowBinding
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.AppStateStyler
 
 data class FolderPickerRow(
     val app: AppEntryEntity,
@@ -26,10 +24,6 @@ class FolderAppPickerAdapter(
     private var theme: ResolvedFrostTheme,
     private val onToggleRow: (String) -> Unit
 ) : ListAdapter<FolderPickerRow, FolderAppPickerAdapter.PickerViewHolder>(DiffCallback) {
-
-    private val suspendedFilter = ColorMatrixColorFilter(
-        ColorMatrix().apply { setSaturation(0.18f) }
-    )
 
     init {
         setHasStableIds(true)
@@ -44,7 +38,7 @@ class FolderAppPickerAdapter(
             parent,
             false
         )
-        return PickerViewHolder(binding, iconCache, suspendedFilter, onToggleRow)
+        return PickerViewHolder(binding, iconCache, onToggleRow)
     }
 
     override fun onBindViewHolder(holder: PickerViewHolder, position: Int) {
@@ -55,7 +49,6 @@ class FolderAppPickerAdapter(
     class PickerViewHolder(
         private val binding: ItemFolderPickerRowBinding,
         private val iconCache: AppIconCache,
-        private val suspendedFilter: ColorMatrixColorFilter,
         private val onToggleRow: (String) -> Unit
     ) : RecyclerView.ViewHolder(binding.root) {
 
@@ -86,16 +79,15 @@ class FolderAppPickerAdapter(
             binding.cbPickerAppSelected.isChecked = row.isSelected
             binding.cbPickerAppSelected.buttonTintList = ColorStateList.valueOf(theme.accentColor)
 
-            if (app.isSuspended) {
-                binding.ivPickerAppIcon.colorFilter = suspendedFilter
-                binding.ivPickerAppIcon.alpha = 0.65f
-                binding.ivPickerFrozenBadge.visibility = View.VISIBLE
-                binding.ivPickerFrozenBadge.imageTintList = ColorStateList.valueOf(theme.accentColor)
-            } else {
-                binding.ivPickerAppIcon.clearColorFilter()
-                binding.ivPickerAppIcon.alpha = 1.0f
-                binding.ivPickerFrozenBadge.visibility = View.GONE
-            }
+            val state = AppStateStyler.stateForApp(isSuspended = app.isSuspended)
+            AppStateStyler.applyIconState(
+                iconView = binding.ivPickerAppIcon,
+                labelView = binding.tvPickerAppLabel,
+                badgeView = binding.ivPickerFrozenBadge,
+                state = state,
+                theme = theme
+            )
+            binding.ivPickerFrozenBadge.imageTintList = ColorStateList.valueOf(theme.accentColor)
             iconCache.applyIconCornerOutline(binding.ivPickerAppIcon, theme.iconCornerRadiusDp)
             iconCache.bindIcon(binding.ivPickerAppIcon, app.packageName)
         }

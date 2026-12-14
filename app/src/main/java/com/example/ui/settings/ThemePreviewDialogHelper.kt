@@ -38,6 +38,7 @@ import com.example.ui.home.DesktopWidgetType
 import com.example.ui.home.DesktopWidgetView
 import com.example.ui.home.DockThemeStyler
 import com.example.ui.home.FolderOverlayController
+import com.example.ui.util.FrostDialogStyler
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import kotlin.math.roundToInt
@@ -95,17 +96,19 @@ object ThemePreviewDialogHelper {
         root.addView(TextView(context).apply {
             text = "${spec.name} • v${spec.version} (${if (resolved.isDark) "Oscuro" else "Claro"})"
             textSize = 14f
+            setTextColor(resolved.textColor)
             typeface = resolved.typeface ?: Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(context).apply {
             text = "Vista previa real antes de aplicar: escritorio, dock, widget y carpeta abierta."
             textSize = 12f
-            alpha = 0.8f
+            setTextColor(resolved.textSecondaryColor)
+            typeface = resolved.typeface ?: Typeface.DEFAULT
             setPadding(0, dp(2f), 0, dp(10f))
         })
 
         // 1 + 2: Escenario real de Escritorio Principal + Dock
-        root.addView(makeSectionTitle(context, "Escritorio y dock", dp(6f)))
+        root.addView(makeSectionTitle(context, "Escritorio y dock", dp(6f), resolved.accentColor, resolved.typeface))
         val desktopStage = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -235,7 +238,7 @@ object ThemePreviewDialogHelper {
         root.addView(desktopStage)
 
         // 3: Widget real del sistema
-        root.addView(makeSectionTitle(context, "Widget propio (${spec.widgets.style})", dp(12f)))
+        root.addView(makeSectionTitle(context, "Widget propio (${spec.widgets.style})", dp(12f), resolved.accentColor, resolved.typeface))
         val previewWidgetTile = DesktopTileModel.WidgetTile(
             item = DesktopItemEntity(
                 id = DesktopItemEntity.widgetId("preview_perf"),
@@ -271,7 +274,7 @@ object ThemePreviewDialogHelper {
         root.addView(widgetView)
 
         // 4: Carpeta abierta real (overlay_open_folder.xml + FolderOverlayController.applyThemeToBinding)
-        root.addView(makeSectionTitle(context, "Carpeta abierta", dp(12f)))
+        root.addView(makeSectionTitle(context, "Carpeta abierta", dp(12f), resolved.accentColor, resolved.typeface))
         val folderBinding = OverlayOpenFolderBinding.inflate(inflater, root, false)
         folderBinding.root.visibility = View.VISIBLE
         folderBinding.root.setPadding(dp(8f), dp(10f), dp(8f), dp(10f))
@@ -351,6 +354,8 @@ object ThemePreviewDialogHelper {
             chip.addView(TextView(context).apply {
                 this.text = label
                 textSize = 11f
+                setTextColor(resolved.textSecondaryColor)
+                typeface = resolved.typeface ?: Typeface.DEFAULT
                 setPadding(0, dp(4f), 0, 0)
             })
             swatchRow.addView(chip)
@@ -400,6 +405,8 @@ object ThemePreviewDialogHelper {
         root.addView(TextView(context).apply {
             this.text = details
             textSize = 12f
+            setTextColor(resolved.textSecondaryColor)
+            typeface = resolved.typeface ?: Typeface.DEFAULT
             setPadding(0, dp(12f), 0, 0)
         })
 
@@ -444,14 +451,22 @@ object ThemePreviewDialogHelper {
             }
             .create()
         dialog.show()
+        FrostDialogStyler.style(dialog, resolved)
         return dialog
     }
 
-    private fun makeSectionTitle(context: Context, title: String, topMarginPx: Int): TextView {
+    private fun makeSectionTitle(
+        context: Context,
+        title: String,
+        topMarginPx: Int,
+        color: Int,
+        typeface: Typeface?
+    ): TextView {
         return TextView(context).apply {
             text = title
             textSize = 12.5f
-            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(color)
+            this.typeface = typeface ?: Typeface.DEFAULT_BOLD
             setPadding(0, topMarginPx, 0, (4 * context.resources.displayMetrics.density).roundToInt())
         }
     }

@@ -2,8 +2,6 @@ package com.example.ui.home
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
@@ -29,6 +27,10 @@ import com.example.databinding.DialogFolderAddIconsBinding
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.common.FolderAppPickerAdapter
 import com.example.ui.common.FolderPickerRow
+import com.example.ui.util.AppStateStyler
+import com.example.ui.util.BlurHelper
+import com.example.ui.util.concentricInnerRadiusDp
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Collections
 
@@ -104,6 +106,16 @@ object AppBarDialogsHelper {
             setItemViewCacheSize(24)
         }
 
+        BlurHelper.applyThemedSurfaceCard(
+            view = binding.llPickerSearchCard,
+            surfaceColor = theme.surfaceColor,
+            outlineColor = theme.outlineColor,
+            cornerRadiusDp = concentricInnerRadiusDp(theme.floatingFolderCornerRadiusDp, 16f).coerceAtLeast(12f),
+            alpha = maxOf(theme.settingsAlpha, 195).coerceIn(0, 255),
+            borderWidthDp = 1f,
+            isDark = theme.isDark
+        )
+        binding.ivPickerSearchIcon.imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
         binding.etPickerSearch.setTextColor(theme.textColor)
         binding.etPickerSearch.setHintTextColor(theme.textSecondaryColor)
         binding.tvPickerEmpty.setTextColor(theme.textSecondaryColor)
@@ -136,7 +148,7 @@ object AppBarDialogsHelper {
                 }
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(theme)
     }
 
     fun showManageAppsDialog(
@@ -247,7 +259,7 @@ object AppBarDialogsHelper {
                 onRequestAddApp(items.toList())
             }
         }
-        builder.show()
+        builder.showFrostThemed(theme)
     }
 
     private class ReorderAdapter(
@@ -259,10 +271,6 @@ object AppBarDialogsHelper {
         private val onMoveUp: (Int) -> Unit,
         private val onRemove: (Int) -> Unit
     ) : RecyclerView.Adapter<ReorderAdapter.Holder>() {
-
-        private val suspendedFilter = ColorMatrixColorFilter(
-            ColorMatrix().apply { setSaturation(0.18f) }
-        )
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val ctx = parent.context
@@ -333,13 +341,13 @@ object AppBarDialogsHelper {
             val pkg = packages.getOrNull(position) ?: return
             val entry = appsByPkg[pkg]
             holder.label.text = entry?.label ?: pkg
-            if (entry?.isSuspended == true) {
-                holder.icon.colorFilter = suspendedFilter
-                holder.icon.alpha = 0.65f
-            } else {
-                holder.icon.clearColorFilter()
-                holder.icon.alpha = 1f
-            }
+            val state = AppStateStyler.stateForApp(isSuspended = entry?.isSuspended == true)
+            AppStateStyler.applyIconState(
+                iconView = holder.icon,
+                labelView = holder.label,
+                state = state,
+                theme = theme
+            )
             iconCache.applyIconCornerOutline(holder.icon, theme.iconCornerRadiusDp)
             iconCache.bindIcon(holder.icon, pkg)
 

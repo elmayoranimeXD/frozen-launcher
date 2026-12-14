@@ -88,6 +88,26 @@ data class ThemeBackgroundSpec(
     }
 }
 
+data class ThemeIconsSpec(
+    val glassGrain: Float = 0.03f
+)
+
+data class BackgroundBandLuminance(
+    val top: Float = 0.5f,
+    val middle: Float = 0.5f,
+    val bottom: Float = 0.5f,
+    val isCustomBackground: Boolean = false
+) {
+    fun forNormalizedY(y: Float): Float {
+        val clamped = y.coerceIn(0f, 1f)
+        return when {
+            clamped < 0.333f -> top
+            clamped < 0.667f -> middle
+            else -> bottom
+        }
+    }
+}
+
 data class FrostThemeSpec(
     val schemaVersion: Int = ThemeJsonCodec.CURRENT_SCHEMA_VERSION,
     val id: String = "frost_light_default",
@@ -101,7 +121,8 @@ data class FrostThemeSpec(
     val widgets: ThemeWidgetsSpec = ThemeWidgetsSpec(),
     val typography: ThemeTypographySpec = ThemeTypographySpec(),
     val animations: ThemeAnimationsSpec = ThemeAnimationsSpec(),
-    val background: ThemeBackgroundSpec = ThemeBackgroundSpec()
+    val background: ThemeBackgroundSpec = ThemeBackgroundSpec(),
+    val icons: ThemeIconsSpec = ThemeIconsSpec()
 )
 
 data class InstalledThemeEntry(
@@ -159,6 +180,8 @@ data class ResolvedFrostTheme(
     val backgroundScaleType: String = ThemeBackgroundSpec.SCALE_CENTER_CROP,
     val backgroundFocusX: Float = 0.5f,
     val backgroundFocusY: Float = 0.5f,
+    val glassGrainAlpha: Float = 0.03f,
+    val backgroundBandLuminance: BackgroundBandLuminance = BackgroundBandLuminance(),
     val allowParallaxHook: Boolean = false,
     val allowParticlesHook: Boolean = false
 ) {

@@ -29,6 +29,9 @@ import com.example.theme.ThemeAnimationsSpec
 import com.example.ui.common.AppGridAdapter
 import com.example.ui.common.FolderWithApps
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.GlassSurfaceTier
+import com.example.ui.util.MotionHelper
+import com.example.ui.util.showFrostThemed
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
@@ -91,7 +94,8 @@ class FolderOverlayController(
                 borderColor = theme.folderBorderColor,
                 borderHighlightColor = theme.glassBorderHighlightColor,
                 borderWidthDp = maxOf(theme.folderBorderWidthDp, theme.glassBorderWidthDp),
-                shadowElevationDp = 12f
+                shadowElevationDp = 12f,
+                tier = GlassSurfaceTier.ELEVATED
             )
 
             binding.etOpenFolderName.setTextColor(theme.textColor)
@@ -223,6 +227,12 @@ class FolderOverlayController(
         binding.btnFolderPresetLarge.setOnClickListener { applyPreset(FolderEntity.PRESET_LARGE) }
         binding.btnOpenFolderSort.setOnClickListener { showSortModePicker() }
 
+        MotionHelper.attachPressScaleFeedback(binding.btnOpenFolderSort) { theme }
+        MotionHelper.attachPressScaleFeedback(binding.btnOpenFolderAddIcons) { theme }
+        MotionHelper.attachPressScaleFeedback(binding.btnFolderPresetSmall) { theme }
+        MotionHelper.attachPressScaleFeedback(binding.btnFolderPresetMedium) { theme }
+        MotionHelper.attachPressScaleFeedback(binding.btnFolderPresetLarge) { theme }
+
         setupCornerResizeHandle()
 
         binding.etOpenFolderName.setOnEditorActionListener { v, actionId, event ->
@@ -309,6 +319,7 @@ class FolderOverlayController(
             blurAnimator?.cancel()
             binding.folderOverlayCard.animate().cancel()
             BlurHelper.clearFloatingFolderBlur(hostWindow, hostHomeContent)
+            MotionHelper.setDesktopReceded(hostHomeContent, receded = false, theme = theme)
             binding.root.visibility = View.GONE
         }
     }
@@ -322,6 +333,7 @@ class FolderOverlayController(
             binding.folderOverlayCard.scaleY = 1f
             binding.folderOverlayCard.translationX = 0f
             binding.folderOverlayCard.translationY = 0f
+            MotionHelper.setDesktopReceded(hostHomeContent, receded = true, theme = theme)
             if (theme.performanceProfile != PerformanceProfile.LIGHT) {
                 BlurHelper.applyFloatingFolderBlurFixed(hostWindow, hostHomeContent, theme)
             }
@@ -425,6 +437,7 @@ class FolderOverlayController(
             binding.root.visibility = View.GONE
         }
         BlurHelper.clearFloatingFolderBlur(hostWindow, hostHomeContent)
+        MotionHelper.setDesktopReceded(hostHomeContent, receded = false, theme = theme)
         currentFolder = null
         adapter.submitList(emptyList())
     }
@@ -556,7 +569,7 @@ class FolderOverlayController(
                 dialog.dismiss()
             }
             .setNegativeButton(R.string.cancel, null)
-            .show()
+            .showFrostThemed(theme)
     }
 
     private fun updateSortButtonLabel(sortMode: Int) {
@@ -611,6 +624,8 @@ class FolderOverlayController(
             PerformanceProfile.LIGHT -> minOf(theme.folderDurationMs, 120L)
             PerformanceProfile.BALANCED, PerformanceProfile.FULL -> theme.folderDurationMs
         }
+
+        MotionHelper.setDesktopReceded(hostHomeContent, receded = true, theme = theme)
 
         if (profile == PerformanceProfile.LIGHT) {
             // Ligero: solo velo oscuro, sin RenderEffect ni blur de ventana

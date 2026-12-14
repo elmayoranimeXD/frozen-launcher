@@ -1009,6 +1009,8 @@ object ThemePackageManager {
             if (deleteSourceIfDifferent && sourceFile.canonicalPath != outFile.canonicalPath) {
                 sourceFile.delete()
             }
+            val bands = LuminanceAnalyzer.analyzeBitmap(sampled)
+            LuminanceAnalyzer.save(stagingRoot, bands)
             sampled
         } catch (_: Throwable) {
             tempOut.delete()
@@ -1019,6 +1021,18 @@ object ThemePackageManager {
                 null
             }
         }
+    }
+
+    fun loadOrComputeBandLuminance(themeDir: File?, bgFile: File?): BackgroundBandLuminance? {
+        if (themeDir != null) {
+            LuminanceAnalyzer.loadOrNull(themeDir)?.let { return it }
+        }
+        val targetBg = bgFile ?: themeDir?.let { File(it, OPTIMIZED_BG_FILENAME) } ?: return null
+        val computed = LuminanceAnalyzer.analyzeFileDownsampled(targetBg) ?: return null
+        if (themeDir != null) {
+            LuminanceAnalyzer.save(themeDir, computed)
+        }
+        return computed
     }
 
     fun decodeSampledBackground(

@@ -33,6 +33,9 @@ object ThemeJsonCodec {
     const val MAX_NAME_LENGTH = 64
     const val MAX_VERSION_LENGTH = 32
     const val MAX_ID_LENGTH = 48
+    const val MIN_GLASS_GRAIN = 0.0f
+    const val MAX_GLASS_GRAIN = 0.08f
+    const val DEFAULT_GLASS_GRAIN = 0.03f
 
     val ALLOWED_IMAGE_EXTS = setOf("webp", "png", "jpg", "jpeg")
     val ALLOWED_FONT_EXTS = setOf("ttf", "otf")
@@ -40,7 +43,7 @@ object ThemeJsonCodec {
     private val KNOWN_ROOT_KEYS = setOf(
         "schemaVersion", "id", "name", "version", "mode",
         "colors", "transparency", "blur", "shapes",
-        "widgets", "widgetStyle", "typography", "animations", "background"
+        "widgets", "widgetStyle", "typography", "animations", "background", "icons"
     )
     private val KNOWN_COLOR_KEYS = setOf(
         "accent", "surface", "text", "scrim", "folderBorder", "glassBorder", "appBarTint"
@@ -61,6 +64,7 @@ object ThemeJsonCodec {
         "folderOpenStyle", "folderOpenDurationMs"
     )
     private val KNOWN_BG_KEYS = setOf("imageFile", "scaleType", "focusX", "focusY")
+    private val KNOWN_ICONS_KEYS = setOf("glassGrain")
 
     fun parse(jsonString: String, fallbackId: String? = null): Result<ThemeParseResult> {
         val report = validateAndParse(jsonString, fallbackId = fallbackId, sourceName = fallbackId ?: "theme.json")
@@ -477,6 +481,22 @@ object ThemeJsonCodec {
             focusY = focusY
         )
 
+        val iconsObj = readSectionObject(root, "icons", issues)
+        if (iconsObj != null) {
+            checkUnknownKeys(iconsObj, "icons", KNOWN_ICONS_KEYS, issues)
+        }
+        val iconsSpec = ThemeIconsSpec(
+            glassGrain = readClampedFloat(
+                iconsObj,
+                "icons.glassGrain",
+                "glassGrain",
+                DEFAULT_GLASS_GRAIN,
+                MIN_GLASS_GRAIN,
+                MAX_GLASS_GRAIN,
+                issues
+            )
+        )
+
         val hasBlockingErrors = issues.any { it.severity == ValidationSeverity.ERROR }
         val spec = if (hasBlockingErrors) {
             null
@@ -494,7 +514,8 @@ object ThemeJsonCodec {
                 widgets = widgetsSpec,
                 typography = typography,
                 animations = animations,
-                background = background
+                background = background,
+                icons = iconsSpec
             )
         }
         return ThemeValidationReport(sourceName = sourceName, issues = issues, spec = spec)
@@ -602,6 +623,13 @@ object ThemeJsonCodec {
                 if (spec.background.focusY != 0.5f) {
                     put("focusY", spec.background.focusY.toDouble())
                 }
+            }
+        )
+
+        root.put(
+            "icons",
+            JSONObject().apply {
+                put("glassGrain", spec.icons.glassGrain.toDouble())
             }
         )
         return root.toString(2)

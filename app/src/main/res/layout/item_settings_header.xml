@@ -50,7 +50,7 @@
         android:id="@+id/cardAppearance"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -212,7 +212,7 @@
         android:id="@+id/cardThemes"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -328,6 +328,16 @@
                 android:text="@string/theme_share_template" />
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnOpenStyleGallery"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="8dp"
+            android:text="@string/settings_open_style_gallery"
+            android:visibility="gone"
+            tools:visibility="visible" />
+
         <LinearLayout
             android:id="@+id/llInstalledThemes"
             android:layout_width="match_parent"
@@ -341,7 +351,7 @@
         android:id="@+id/cardDesktopGrid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -549,7 +559,7 @@
         android:id="@+id/cardOrganization"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -585,7 +595,7 @@
         android:id="@+id/cardExecutor"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -829,7 +839,7 @@
         android:id="@+id/cardSafety"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -874,7 +884,7 @@
         android:id="@+id/cardCrashReports"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
         android:padding="16dp">
@@ -959,7 +969,7 @@
         android:id="@+id/cardSuspendListHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="14dp"
+        android:layout_marginTop="12dp"
         android:layout_marginBottom="4dp"
         android:background="@drawable/bg_frost_card"
         android:orientation="vertical"
@@ -1014,15 +1024,17 @@
 
         <!-- Buscador para listas grandes (200+ apps) -->
         <LinearLayout
+            android:id="@+id/llSuspendSearchBar"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="12dp"
             android:background="@drawable/bg_frost_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="14dp">
+            android:paddingHorizontal="12dp">
 
             <ImageView
+                android:id="@+id/ivSuspendSearchIcon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
                 android:contentDescription="@null"

@@ -28,9 +28,13 @@ import com.example.data.db.AppEntryEntity
 import com.example.databinding.ViewDesktopWidgetBinding
 import com.example.monitor.SystemTelemetrySnapshot
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.AppStateStyler
 import com.example.ui.util.BlurHelper
+import com.example.ui.util.FrostTypographySp
 import com.example.ui.util.GlassCardDrawable
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.MarkdownSpannableParser
+import com.example.ui.util.concentricInnerRadiusDp
 import kotlin.math.roundToInt
 
 /**
@@ -93,10 +97,6 @@ class DesktopWidgetView @JvmOverloads constructor(
     private val appBarSlots = ArrayList<AppBarSlotViews>(DesktopWidgetConfig.MAX_APP_BAR_APPS)
     private var appBarAddSlot: FrameLayout? = null
     private var appBarAddIcon: ImageView? = null
-
-    private val suspendedFilter = ColorMatrixColorFilter(
-        ColorMatrix().apply { setSaturation(0.18f) }
-    )
 
     private var lastRenderedMarkdown: String? = null
     private var lastRenderedTextColor: Int = 0
@@ -287,7 +287,8 @@ class DesktopWidgetView @JvmOverloads constructor(
                 theme = theme,
                 cornerRadiusDp = theme.widgetCornerRadiusDp,
                 alpha = alpha,
-                shadowElevationDp = 7f
+                shadowElevationDp = 7f,
+                tier = GlassSurfaceTier.BASE
             )
         }
 
@@ -297,9 +298,10 @@ class DesktopWidgetView @JvmOverloads constructor(
         BlurHelper.applyGlassSurface(
             view = binding.tvWidgetResizeBadge,
             theme = theme,
-            cornerRadiusDp = 12f,
+            cornerRadiusDp = concentricInnerRadiusDp(theme.widgetCornerRadiusDp, 12f).coerceIn(8f, 16f),
             alpha = maxOf(alpha, 215).coerceIn(0, 255),
-            shadowElevationDp = 2f
+            shadowElevationDp = 4f,
+            tier = GlassSurfaceTier.FLOATING
         )
         binding.tvWidgetResizeBadge.setTextColor(theme.accentColor)
     }
@@ -344,6 +346,7 @@ class DesktopWidgetView @JvmOverloads constructor(
                 tvNotesHeader?.apply {
                     setTextColor(theme.accentColor)
                     typeface = boldFace
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.WIDGET_TITLE * textScale).coerceIn(11f, 18f))
                 }
                 ivNotesEdit?.imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
 
@@ -370,7 +373,7 @@ class DesktopWidgetView @JvmOverloads constructor(
                 bodyView?.apply {
                     setTextColor(theme.textColor)
                     typeface = baseFace
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, (12.5f * textScale).coerceIn(10.5f, 16.5f))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.BODY * 0.90f * textScale).coerceIn(10.5f, 16.5f))
                     maxLines = when {
                         tile.spanY <= 1 -> 2
                         tile.spanY == 2 -> 6
@@ -383,6 +386,7 @@ class DesktopWidgetView @JvmOverloads constructor(
                 tvPerfTitle?.apply {
                     setTextColor(theme.accentColor)
                     typeface = boldFace
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, (FrostTypographySp.WIDGET_TITLE * textScale).coerceIn(11f, 18f))
                 }
                 tvPerfBattery?.apply {
                     setTextColor(theme.textColor)
@@ -499,17 +503,15 @@ class DesktopWidgetView @JvmOverloads constructor(
             slot.badgeView.layoutParams = badgeLp
             slot.badgeView.imageTintList = ColorStateList.valueOf(theme.accentColor)
 
-            if (entry.isSuspended) {
-                slot.iconView.colorFilter = suspendedFilter
-                slot.iconView.alpha = 0.62f
-                slot.badgeView.visibility = View.VISIBLE
-                slot.container.contentDescription = "${entry.label}, congelada"
-            } else {
-                slot.iconView.clearColorFilter()
-                slot.iconView.alpha = 1.0f
-                slot.badgeView.visibility = View.GONE
-                slot.container.contentDescription = entry.label
-            }
+            val slotState = AppStateStyler.stateForApp(isSuspended = entry.isSuspended)
+            AppStateStyler.applyIconState(
+                iconView = slot.iconView,
+                badgeView = slot.badgeView,
+                containerView = slot.container,
+                state = slotState,
+                theme = theme
+            )
+            slot.container.contentDescription = if (entry.isSuspended) "${entry.label}, congelada" else entry.label
 
             if (iconCache != null) {
                 iconCache.applyIconCornerOutline(slot.iconView, theme.iconCornerRadiusDp)
@@ -567,6 +569,7 @@ class DesktopWidgetView @JvmOverloads constructor(
             if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
                 foreground = ContextCompat.getDrawable(context, outValue.resourceId)
             }
+            AppStateStyler.attachFocusFeedback(this) { currentTheme }
         }
         val icon = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER

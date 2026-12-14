@@ -2,8 +2,6 @@ package com.example.ui.home
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.TextUtils
@@ -16,7 +14,12 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.cache.AppIconCache
+import com.example.theme.LuminanceAnalyzer
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.AppStateStyler
+import com.example.ui.util.AppVisualState
+import com.example.ui.util.FrostTypographySp
+import com.example.ui.util.MotionHelper
 
 /**
  * Vista plana para una celda 1x1 o carpeta multicelda (1x1, 2x1, 2x2) del escritorio.
@@ -58,9 +61,7 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
     private var folderTitleScaleFactor: Float = 1.0f
     private var appliedThemeSig: Int = 0
 
-    private val suspendedFilter = ColorMatrixColorFilter(
-        ColorMatrix().apply { setSaturation(0.18f) }
-    )
+    private var currentThemeSnapshot: ResolvedFrostTheme = ResolvedFrostTheme()
 
     init {
         isClickable = true
@@ -71,6 +72,8 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         if (context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)) {
             foreground = ContextCompat.getDrawable(context, outValue.resourceId)
         }
+        AppStateStyler.attachFocusFeedback(this) { currentThemeSnapshot }
+        MotionHelper.attachPressScaleFeedback(this) { currentThemeSnapshot }
         addView(iconView)
         addView(badgeView)
         addView(labelView)
@@ -81,7 +84,8 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         iconCache: AppIconCache,
         theme: ResolvedFrostTheme,
         rowsCount: Int,
-        globalFolderTitleScale: Float = 1.0f
+        globalFolderTitleScale: Float = 1.0f,
+        rowIndex: Int = tile.row
     ) {
         val spanChanged = spanX != tile.spanX || spanY != tile.spanY
         boundTile = tile
@@ -101,34 +105,36 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
             }
             requestLayout()
         }
-        applyTheme(theme, iconCache, folderTitleScaleFactor)
+        applyTheme(theme, iconCache, folderTitleScaleFactor, rowIndex, rowsCount)
 
         when (tile) {
             is DesktopTileModel.AppTile -> {
                 val app = tile.app
                 labelView.text = app.label
-                if (app.isSuspended) {
-                    iconView.colorFilter = suspendedFilter
-                    iconView.alpha = 0.62f
-                    labelView.alpha = 0.76f
-                    badgeView.visibility = View.VISIBLE
-                    contentDescription = "${app.label}, congelada"
-                } else {
-                    iconView.clearColorFilter()
-                    iconView.alpha = 1.0f
-                    labelView.alpha = 1.0f
-                    badgeView.visibility = View.GONE
-                    contentDescription = app.label
-                }
+                val state = AppStateStyler.stateForApp(isSuspended = app.isSuspended)
+                AppStateStyler.applyIconState(
+                    iconView = iconView,
+                    labelView = labelView,
+                    badgeView = badgeView,
+                    containerView = this,
+                    state = state,
+                    theme = theme
+                )
+                contentDescription = if (app.isSuspended) "${app.label}, congelada" else app.label
                 iconCache.applyIconCornerOutline(iconView, theme.iconCornerRadiusDp)
                 iconCache.bindIcon(iconView, app.packageName)
             }
 
             is DesktopTileModel.FolderTile -> {
                 labelView.text = tile.folder.name
-                iconView.clearColorFilter()
-                iconView.alpha = 1.0f
-                labelView.alpha = 1.0f
+                AppStateStyler.applyIconState(
+                    iconView = iconView,
+                    labelView = labelView,
+                    badgeView = badgeView,
+                    containerView = this,
+                    state = AppVisualState.NORMAL,
+                    theme = theme
+                )
                 badgeView.visibility = if (tile.hasSuspendedApps) View.VISIBLE else View.GONE
                 val count = tile.apps.size
                 contentDescription = "${tile.folder.name}, carpeta con $count aplicaciones"
@@ -177,6 +183,7 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
     }
 
     fun unbind() {
+        animate().cancel()
         boundTile = null
         spanX = 1
         spanY = 1
@@ -184,28 +191,53 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         iconView.setImageDrawable(null)
         setOnClickListener(null)
         setOnLongClickListener(null)
-        setOnTouchListener(null)
+        scaleX = 1.0f
+        scaleY = 1.0f
         alpha = 1.0f
     }
 
     private fun applyTheme(
         theme: ResolvedFrostTheme,
         iconCache: AppIconCache,
-        titleScaleFactor: Float
+        titleScaleFactor: Float,
+        rowIndex: Int,
+        rowsCount: Int
     ) {
+        currentThemeSnapshot = theme
+        val normalizedY = ((rowIndex + spanY * 0.5f) / rowsCount.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val bandLum = theme.backgroundBandLuminance.forNormalizedY(normalizedY)
+        val lumBucket = (bandLum * 50f).toInt()
+
         var sig = theme.textColor
         sig = sig * 31 + theme.textScale.toBits()
         sig = sig * 31 + titleScaleFactor.toBits()
         sig = sig * 31 + theme.iconCornerRadiusDp.toBits()
         sig = sig * 31 + theme.accentColor
         sig = sig * 31 + (theme.typeface?.hashCode() ?: 0)
+        sig = sig * 31 + lumBucket
         if (appliedThemeSig == sig) return
         appliedThemeSig = sig
 
         labelView.setTextColor(theme.textColor)
-        val effectiveSp = (11.5f * theme.textScale * titleScaleFactor).coerceIn(8.5f, 22f)
+        val effectiveSp = (FrostTypographySp.ICON_LABEL * theme.textScale * titleScaleFactor).coerceIn(8.5f, 22f)
         labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, effectiveSp)
         labelView.typeface = theme.typeface ?: Typeface.DEFAULT
+
+        val textLum = LuminanceAnalyzer.relativeLuminance(theme.textColor)
+        if (textLum > 0.50) {
+            when {
+                bandLum > 0.52f -> labelView.setShadowLayer(6f, 0f, 2f, 0xCC000000.toInt())
+                bandLum > 0.30f -> labelView.setShadowLayer(4.8f, 0f, 1.5f, 0x99000000.toInt())
+                else -> labelView.setShadowLayer(3.6f, 0f, 1.2f, 0x6E000000.toInt())
+            }
+        } else {
+            if (bandLum < 0.45f) {
+                labelView.setShadowLayer(4.5f, 0f, 1f, 0x7AFFFFFF.toInt())
+            } else {
+                labelView.setShadowLayer(3.2f, 0f, 1f, 0x52FFFFFF.toInt())
+            }
+        }
+
         badgeView.imageTintList = ColorStateList.valueOf(theme.accentColor)
         iconCache.updatePlaceholderCornerRadiusDp(theme.iconCornerRadiusDp)
     }
