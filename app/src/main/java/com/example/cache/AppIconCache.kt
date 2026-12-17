@@ -64,6 +64,23 @@ class AppIconCache(
         const val SUBSEQUENT_PRELOAD_BATCH = 20
         private const val COLORS_FILE_NAME = "dominant_colors_v1.dat"
         private const val DEFAULT_FALLBACK_COLOR = 0xFF4F7CAC.toInt()
+
+        /**
+         * Devuelve un par (bitmap_software, debe_reciclarse) seguro para usar en `Canvas` por software.
+         * Si [bmp] es `HARDWARE`, crea una copia temporal `ARGB_8888` (`debe_reciclarse = true`).
+         */
+        fun copyHardwareToSoftwareIfNeeded(bmp: Bitmap?): Pair<Bitmap, Boolean>? {
+            if (bmp == null || bmp.isRecycled) return null
+            if (bmp.config != Bitmap.Config.HARDWARE) {
+                return bmp to false
+            }
+            return try {
+                val swCopy = bmp.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+                swCopy to true
+            } catch (_: Throwable) {
+                null
+            }
+        }
     }
 
     private val pm: PackageManager = context.packageManager
@@ -428,6 +445,19 @@ class AppIconCache(
         } catch (_: Throwable) {
             src
         }
+    }
+
+    /**
+     * Obtiene una copia ARGB_8888 apta para `Canvas` por software (p. ej. fantasma de arrastre).
+     * El booleano indica si el invocador debe llamar a `recycle()` al terminar de dibujar.
+     */
+    fun obtainSoftwareBitmapForCanvas(packageName: String): Pair<Bitmap, Boolean>? {
+        copyHardwareToSoftwareIfNeeded(getPreloaded(packageName))?.let { return it }
+        val fromDisk = readSoftwareFromDiskCache(packageName)
+        if (fromDisk != null && !fromDisk.isRecycled && fromDisk.config != Bitmap.Config.HARDWARE) {
+            return fromDisk to true
+        }
+        return null
     }
 
     private fun readSoftwareFromDiskCache(packageName: String): Bitmap? {

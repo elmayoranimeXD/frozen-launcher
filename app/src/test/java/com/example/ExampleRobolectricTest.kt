@@ -1063,7 +1063,7 @@ class ExampleRobolectricTest {
         )
         assertTrue(slipRes.isFailure)
 
-        // 3. ZIP válido con imagen grande PNG se reduce vía inSampleSize + RGB_565 bajo 4 MB en RAM
+        // 3. ZIP válido con imagen grande PNG se reduce a resolución de pantalla en ARGB_8888 bajo 16 MB en RAM
         val hugeBitmap = Bitmap.createBitmap(2400, 2400, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.DKGRAY)
         }
@@ -1647,7 +1647,7 @@ class ExampleRobolectricTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, FrostDatabase::class.java, dbName)
-            .addMigrations(FrostDatabase.MIGRATION_3_4, FrostDatabase.MIGRATION_4_5, FrostDatabase.MIGRATION_5_6)
+            .addMigrations(*FrostDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {

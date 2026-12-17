@@ -274,6 +274,10 @@ class FolderOverlayController(
         }
     }
 
+    fun updateHideLabels(hide: Boolean) {
+        adapter.setHideLabels(hide, binding.rvOpenFolderApps)
+    }
+
     fun render(folderWithApps: FolderWithApps?) {
         if (folderWithApps == null) {
             hide()

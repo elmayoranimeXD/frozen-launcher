@@ -122,4 +122,195 @@
     <string name="drawer_empty_loading">Cargando aplicaciones instaladas…</string>
     <string name="settings_open_style_gallery">Galería de estilo (Debug)</string>
     <string name="style_gallery_title">Galería de estilo (Debug)</string>
+    <string name="settings_scrim_intensity">Intensidad del velo</string>
+    <string name="settings_scrim_intensity_desc" formatted="false">Controla cuánto se oscurece el fondo del escritorio (0 % a 100 %)</string>
+
+    <!-- v4a Centro de optimización -->
+    <string name="optimization_center_title">Centro de optimización</string>
+    <string name="optimization_center_open_button">Abrir Centro de optimización</string>
+    <string name="optimization_center_refresh">Actualizar ahora</string>
+    <string name="optimization_summary_title">Resumen</string>
+    <string name="optimization_ram_label">RAM libre / total</string>
+    <string name="optimization_freed_today_label">RAM liberada hoy</string>
+    <string name="optimization_freed_7d_title">RAM liberada (últimos 7 días)</string>
+    <string name="optimization_freed_7d_total">Acumulado 7 días: %1$s</string>
+    <string name="optimization_battery_label">Batería</string>
+    <string name="optimization_storage_label">Almacenamiento</string>
+    <string name="optimization_frozen_title">Apps congeladas</string>
+    <string name="optimization_frozen_subtitle">%1$d en lista · %2$d congeladas ahora</string>
+    <string name="optimization_freeze_unfrozen_now">Congelar las descongeladas ahora</string>
+    <string name="optimization_frozen_state_frozen">Congelada ahora</string>
+    <string name="optimization_frozen_state_unfrozen">Descongelada ahora</string>
+    <string name="optimization_frozen_since">Desde: %1$s</string>
+    <string name="optimization_frozen_never">Sin registro de congelado aún</string>
+    <string name="optimization_frozen_action_freeze">Congelar</string>
+    <string name="optimization_frozen_action_unfreeze">Descongelar</string>
+    <string name="optimization_frozen_empty">No hay apps congeladas ni en la lista de suspensión.</string>
+    <string name="optimization_active_title">Apps activas</string>
+    <string name="optimization_active_subtitle">Procesos de usuario vivos (actualización cada 10 s solo aquí)</string>
+    <string name="optimization_active_no_privilege">Activa Root o Shizuku en Ajustes para leer los procesos activos y su memoria PSS.</string>
+    <string name="optimization_active_loading">Midiendo procesos de usuario activos…</string>
+    <string name="optimization_active_empty">No hay otras apps de usuario activas en memoria ahora mismo.</string>
+    <string name="optimization_active_pss_format">%1$s PSS</string>
+    <string name="optimization_active_freeze_button">Congelar</string>
+    <string name="optimization_boot_title">Inicio automático (BOOT_COMPLETED)</string>
+    <string name="optimization_boot_warning">Aviso: desactivar el inicio automático es reversible, pero algunas apps pueden fallar, no mostrar avisos o dejar de sincronizarse tras reiniciar el teléfono.</string>
+    <string name="optimization_boot_restore_all">Restaurar todos</string>
+    <string name="optimization_boot_loading">Buscando receptores de arranque…</string>
+    <string name="optimization_boot_empty">No se encontraron receptores BOOT_COMPLETED modificables.</string>
+    <string name="optimization_boot_no_privilege">Requiere Root o Shizuku activo para desactivar o restaurar receptores.</string>
+    <string name="optimization_boot_state_enabled">Inicio activo</string>
+    <string name="optimization_boot_state_disabled">Desactivado (%1$s)</string>
+
+    <!-- Escritorio inteligente v4b -->
+    <string name="smart_desktop_section_title">Escritorio inteligente</string>
+    <string name="smart_desktop_section_subtitle">Registra tus aperturas en local (90 días, sin red) para los widgets Recientes, Más usadas y Sugeridas ahora.</string>
+    <string name="smart_desktop_enable_label">Activar historial y sugerencias locales</string>
+    <string name="smart_desktop_clear_history_btn">Borrar historial</string>
+    <string name="smart_desktop_clear_history_title">¿Borrar historial local?</string>
+    <string name="smart_desktop_clear_history_message">Se eliminarán todas las aperturas guardadas en el dispositivo. Los widgets inteligentes volverán a aprender desde cero.</string>
+    <string name="smart_desktop_clear_history_done">Historial del Escritorio inteligente borrado</string>
+    <string name="smart_desktop_excluded_btn">Apps excluidas (%1$d)</string>
+    <string name="smart_desktop_excluded_summary_empty">Ninguna app excluida. Las apps excluidas nunca se registran ni se sugieren.</string>
+    <string name="smart_desktop_excluded_summary_count">%1$d apps excluidas (nunca se registran ni se sugieren).</string>
+    <string name="smart_desktop_excluded_dialog_title">Apps excluidas del Escritorio inteligente</string>
+    <string name="smart_desktop_excluded_dialog_subtitle">Las apps marcadas no se guardarán en el historial ni aparecerán en Recientes, Más usadas o Sugeridas.</string>
+    <string name="smart_desktop_excluded_saved">Lista de apps excluidas actualizada (%1$d)</string>
+
+    <string name="widget_smart_recent_title">Recientes</string>
+    <string name="widget_smart_most_used_title">Más usadas</string>
+    <string name="widget_smart_suggested_title">Sugeridas ahora</string>
+    <string name="widget_smart_period_7d">7 días</string>
+    <string name="widget_smart_period_30d">30 días</string>
+    <string name="widget_smart_disabled_message">Escritorio inteligente desactivado en Ajustes</string>
+    <string name="widget_smart_recent_empty">Aún no hay aperturas recientes registradas</string>
+    <string name="widget_smart_most_used_empty">Sin suficientes aperturas en los últimos %1$d días</string>
+    <string name="widget_smart_suggested_insufficient">Sin datos suficientes todavía para esta franja horaria</string>
+    <string name="widget_smart_config_count_title">Número de apps en el widget</string>
+    <string name="widget_smart_config_period_title">Periodo de Más usadas</string>
+    <string name="widget_smart_menu_count">Número de apps (%1$d)</string>
+    <string name="widget_smart_menu_period">Periodo (%1$d días)</string>
+
+    <!-- Pulido y privacidad v4c -->
+    <string name="quick_privacy_mode_toggle">Modo privacidad rápido</string>
+    <string name="quick_privacy_mode_on">Modo privacidad activado: nombres, notas y sugerencias ocultos</string>
+    <string name="quick_privacy_mode_off">Modo privacidad desactivado</string>
+    <string name="widget_notes_privacy_masked">Nota protegida\n(Modo privacidad activo)</string>
+    <string name="widget_smart_privacy_masked">Contenido oculto (Modo privacidad)</string>
+
+    <string name="menu_hide_app">Ocultar app (Espacio privado)</string>
+    <string name="menu_unhide_app">Mostrar app (sacar de Espacio privado)</string>
+    <string name="app_hidden_toast">%1$s ocultada y borrada del historial</string>
+    <string name="app_unhidden_toast">%1$s visible de nuevo en el launcher</string>
+
+    <string name="folder_lock_action">Bloquear carpeta con candado</string>
+    <string name="folder_unlock_action">Quitar candado de carpeta</string>
+    <string name="folder_locked_toast">Carpeta \'%1$s\' bloqueada</string>
+    <string name="folder_unlocked_toast">Candado quitado de \'%1$s\'</string>
+    <string name="folder_locked_content_desc">%1$s, carpeta bloqueada</string>
+
+    <string name="privacy_section_title">Privacidad</string>
+    <string name="privacy_system_notice">Ocultar en el launcher no oculta la app del resto del sistema</string>
+    <string name="privacy_private_space_title">Espacio privado</string>
+    <string name="privacy_private_space_btn">Espacio privado (%1$d ocultas)</string>
+    <string name="privacy_private_space_subtitle">Apps ocultas del escritorio, cajón, buscador y widgets. Puedes abrirlas, congelarlas o volver a mostrarlas aquí.</string>
+    <string name="privacy_private_space_empty">No hay aplicaciones ocultas todavía.\nMantén pulsada cualquier app y elige «Ocultar app» o añádelas desde aquí.</string>
+    <string name="privacy_private_space_add_btn">Ocultar apps</string>
+    <string name="privacy_private_space_lock_btn">Bloquear</string>
+    <string name="privacy_locked_folders_btn">Carpetas bloqueadas (%1$d)</string>
+    <string name="privacy_locked_folders_empty">No hay carpetas en el escritorio para bloquear.</string>
+    <string name="privacy_locked_folders_dialog_title">Carpetas bloqueadas con candado</string>
+    <string name="privacy_locked_folders_saved">Carpetas bloqueadas actualizadas (%1$d)</string>
+    <string name="privacy_unlock_timeout_label">Tiempo de desbloqueo</string>
+    <string name="privacy_timeout_30s">30 s</string>
+    <string name="privacy_timeout_2m">2 min</string>
+    <string name="privacy_timeout_screen_off">Hasta apagar pantalla</string>
+    <string name="privacy_drawer_gesture_label">Gesto para Espacio privado en el cajón</string>
+    <string name="privacy_gesture_double_tap">Doble toque cabecera</string>
+    <string name="privacy_gesture_long_press_search">Mantener búsqueda</string>
+    <string name="privacy_gesture_disabled">Desactivado</string>
+    <string name="privacy_hide_labels_label">Ocultar nombres de aplicaciones</string>
+    <string name="privacy_hide_labels_scope_label">Aplicar ocultación de nombres en:</string>
+    <string name="privacy_scope_desktop">Escritorio</string>
+    <string name="privacy_scope_drawer">Cajón</string>
+    <string name="privacy_scope_folders">Carpetas</string>
+    <string name="privacy_quick_mode_label">Modo privacidad rápido</string>
+    <string name="privacy_quick_mode_hint">Oculta nombres y enmascara Notas y widgets inteligentes al instante desde el botón del escritorio.</string>
+
+    <string name="privacy_no_screen_lock_title">Bloqueo de pantalla requerido</string>
+    <string name="privacy_no_screen_lock_message">Este dispositivo no tiene PIN, patrón, contraseña ni biometría configurada. Configura primero un bloqueo de pantalla en los ajustes de Android para poder bloquear carpetas o usar el Espacio privado.</string>
+    <string name="privacy_no_screen_lock_open_settings">Ajustes de seguridad</string>
+    <string name="privacy_auth_private_space_title">Desbloquear Espacio privado</string>
+    <string name="privacy_auth_private_space_subtitle">Verifica tu identidad para ver las apps ocultas</string>
+    <string name="privacy_auth_folder_title">Carpeta bloqueada: %1$s</string>
+    <string name="privacy_auth_folder_subtitle">Verifica tu identidad para abrir esta carpeta</string>
+    <string name="privacy_auth_manage_title">Confirmar identidad</string>
+    <string name="privacy_auth_manage_subtitle">Verifica tu identidad para cambiar los ajustes de bloqueo</string>
+    <string name="privacy_auth_cancelled">Autenticación cancelada</string>
+
+    <string name="widget_private_picker_drawer">Espacio privado (2×1) — Cajón / acceso directo protegido</string>
+    <string name="widget_private_picker_shortcut">Acceso privado compacto (1×1) — Icono con candado</string>
+    <string name="widget_private_menu_title">Widget Espacio privado</string>
+    <string name="widget_private_menu_open">Abrir Espacio privado</string>
+    <string name="widget_private_menu_rename">Cambiar nombre del acceso</string>
+    <string name="widget_private_menu_show_count">Mostrar contador de apps ocultas</string>
+    <string name="widget_private_menu_hide_count">Ocultar contador de apps ocultas</string>
+    <string name="widget_private_rename_title">Nombre del acceso privado</string>
+    <string name="widget_private_rename_hint">Ej. Espacio privado, Notas, Utilidades…</string>
+    <string name="widget_private_subtitle_locked">Bloqueado • Toca para abrir</string>
+    <string name="widget_private_subtitle_count_one">1 app oculta</string>
+    <string name="widget_private_subtitle_count_many">%1$d apps ocultas</string>
+    <string name="widget_private_subtitle_privacy_masked">Acceso protegido</string>
+    <string name="widget_private_vault_hint">Toca para verificar tu identidad y abrir el cajón privado</string>
+    <string name="widget_private_chip_locked">Protegido</string>
+    <string name="widget_private_chip_count">%1$d ocultas</string>
+    <string name="widget_private_content_desc">%1$s, acceso protegido al Espacio privado</string>
+    <string name="privacy_add_desktop_widget_btn">Añadir acceso al escritorio</string>
+    <string name="privacy_add_desktop_widget_added">Widget de Espacio privado añadido al escritorio</string>
+
+    <!-- Panel de control de cristal (v5a) -->
+    <string name="control_panel_title">Panel de control</string>
+    <string name="control_media_listener_label">Frost · Control multimedia</string>
+    <string name="control_tile_wifi">Wi-Fi</string>
+    <string name="control_tile_bluetooth">Bluetooth</string>
+    <string name="control_tile_mobile_data">Datos</string>
+    <string name="control_tile_flashlight">Linterna</string>
+    <string name="control_slider_brightness">Brillo</string>
+    <string name="control_slider_volume">Volumen multimedia</string>
+    <string name="control_media_enable_btn">Activar acceso</string>
+    <string name="control_media_enable_hint">Lee solo la reproducción multimedia activa (no lee notificaciones)</string>
+    <string name="control_media_idle">Sin reproducción activa</string>
+    <string name="control_media_privacy_masked">Multimedia protegida</string>
+    <string name="control_media_prev">Pista anterior</string>
+    <string name="control_media_play_pause">Reproducir o pausar</string>
+    <string name="control_media_next">Siguiente pista</string>
+    <string name="control_mode_direct">Control directo (%1$s)</string>
+    <string name="control_mode_system">Paneles del sistema</string>
+
+    <string name="control_write_settings_title">Permiso para ajustar el brillo</string>
+    <string name="control_write_settings_message">Sin Root ni Shizuku, Android necesita el permiso «Modificar ajustes del sistema» para cambiar el brillo desde el deslizador. Solo se solicita una vez.</string>
+    <string name="control_write_settings_open">Conceder permiso</string>
+
+    <string name="control_media_access_title">Activar tarjeta de música</string>
+    <string name="control_media_access_message">Para mostrar título, artista, carátula y controles multimedia, activa «Frost · Control multimedia» en Acceso a notificaciones.\n\nFrost jamás lee ni procesa el contenido de tus notificaciones.\n\nSi el interruptor aparece bloqueado (Android 13+), abre primero Información de la app, pulsa el menú (⋮) arriba a la derecha y elige «Permitir ajustes restringidos».</string>
+    <string name="control_media_access_open_listener">Abrir acceso multimedia</string>
+    <string name="control_media_access_open_app_info">Información de la app</string>
+
+    <string name="widget_control_picker_default">Panel de control (4×2) — Cristal líquido, brillo, volumen y música</string>
+    <string name="widget_control_picker_tall">Panel de control amplio (4×3) — Con tarjeta de música completa</string>
+    <string name="widget_control_menu_title">Widget Panel de control</string>
+    <string name="widget_control_menu_open_sheet">Abrir hoja flotante completa</string>
+    <string name="widget_control_menu_show_media">Mostrar tarjeta de música</string>
+    <string name="widget_control_menu_hide_media">Ocultar tarjeta de música</string>
+
+    <string name="settings_control_panel_section">Panel de control (cristal)</string>
+    <string name="settings_control_panel_gesture_label">Gesto en escritorio para abrir la hoja flotante</string>
+    <string name="settings_control_gesture_swipe_down">Deslizar abajo en espacio vacío</string>
+    <string name="settings_control_gesture_double_tap">Doble toque en espacio vacío</string>
+    <string name="settings_control_gesture_disabled">Desactivado</string>
+    <string name="settings_control_panel_gesture_hint">El gesto de deslizar abajo ignora el borde superior para no interferir con las notificaciones del sistema.</string>
+    <string name="settings_control_open_sheet_btn">Abrir panel ahora</string>
+    <string name="settings_control_add_widget_btn">Añadir widget (4×2)</string>
+    <string name="settings_control_widget_added">Widget Panel de control añadido al escritorio</string>
 </resources>
+

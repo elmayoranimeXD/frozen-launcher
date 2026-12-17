@@ -24,6 +24,7 @@ class AppGridAdapter(
     companion object {
         const val PAYLOAD_ICON_READY = "payload_icon_ready"
         const val PAYLOAD_THEME_CHANGED = "payload_app_theme_changed"
+        const val PAYLOAD_LABELS_CHANGED = "payload_labels_changed"
     }
 
     class ListenerHolder {
@@ -35,6 +36,8 @@ class AppGridAdapter(
 
     @Volatile
     private var currentTheme: ResolvedFrostTheme = ResolvedFrostTheme()
+    @Volatile
+    private var hideLabels: Boolean = false
     private var liveReorderList: MutableList<AppEntryEntity>? = null
 
     var onAppClickListener: ((AppEntryEntity, View) -> Unit)?
@@ -110,6 +113,22 @@ class AppGridAdapter(
         }
     }
 
+    fun setHideLabels(hide: Boolean, recyclerView: RecyclerView? = null) {
+        if (hideLabels == hide) return
+        hideLabels = hide
+        val notify = Runnable {
+            val count = itemCount
+            if (count > 0) {
+                notifyItemRangeChanged(0, count, PAYLOAD_LABELS_CHANGED)
+            }
+        }
+        if (recyclerView != null && recyclerView.isComputingLayout) {
+            recyclerView.post(notify)
+        } else {
+            notify.run()
+        }
+    }
+
     init {
         setHasStableIds(true)
     }
@@ -152,7 +171,7 @@ class AppGridAdapter(
     override fun onBindViewHolder(holder: AppViewHolder, position: Int) {
         val list = liveReorderList ?: currentList
         val item = list.getOrNull(position) ?: return
-        holder.bind(item, listenerHolder, currentTheme)
+        holder.bind(item, listenerHolder, currentTheme, hideLabels)
     }
 
     override fun onBindViewHolder(
@@ -164,11 +183,15 @@ class AppGridAdapter(
         val item = list.getOrNull(position) ?: return
         when {
             payloads.isNotEmpty() && payloads.all { it == PAYLOAD_ICON_READY } -> {
-                holder.bindIconOnly(item, listenerHolder, currentTheme)
+                holder.bindIconOnly(item, listenerHolder, currentTheme, hideLabels)
             }
             payloads.isNotEmpty() && payloads.all { it == PAYLOAD_THEME_CHANGED } -> {
                 holder.applyTheme(currentTheme)
-                holder.bindIconOnly(item, listenerHolder, currentTheme)
+                holder.applyHideLabels(hideLabels)
+                holder.bindIconOnly(item, listenerHolder, currentTheme, hideLabels)
+            }
+            payloads.isNotEmpty() && payloads.all { it == PAYLOAD_LABELS_CHANGED } -> {
+                holder.applyHideLabels(hideLabels)
             }
             else -> super.onBindViewHolder(holder, position, payloads)
         }
@@ -210,7 +233,7 @@ class AppGridAdapter(
             }
         }
 
-        fun bind(app: AppEntryEntity, listeners: ListenerHolder, theme: ResolvedFrostTheme) {
+        fun bind(app: AppEntryEntity, listeners: ListenerHolder, theme: ResolvedFrostTheme, hideLabels: Boolean) {
             boundApp = app
             currentListeners = listeners
 
@@ -218,6 +241,7 @@ class AppGridAdapter(
                 binding.tvAppLabel.text = app.label
                 lastLabel = app.label
             }
+            applyHideLabels(hideLabels)
 
             applyTheme(theme)
 
@@ -237,11 +261,16 @@ class AppGridAdapter(
             iconCache.bindIcon(binding.ivAppIcon, app.packageName)
         }
 
-        fun bindIconOnly(app: AppEntryEntity, listeners: ListenerHolder, theme: ResolvedFrostTheme) {
+        fun bindIconOnly(app: AppEntryEntity, listeners: ListenerHolder, theme: ResolvedFrostTheme, hideLabels: Boolean) {
             boundApp = app
             currentListeners = listeners
             applyTheme(theme)
+            applyHideLabels(hideLabels)
             iconCache.bindIcon(binding.ivAppIcon, app.packageName)
+        }
+
+        fun applyHideLabels(hide: Boolean) {
+            binding.tvAppLabel.visibility = if (hide) View.GONE else View.VISIBLE
         }
 
         fun applyTheme(theme: ResolvedFrostTheme) {

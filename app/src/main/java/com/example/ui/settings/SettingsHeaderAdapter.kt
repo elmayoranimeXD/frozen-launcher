@@ -69,6 +69,9 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             binding.cardAppearance,
             binding.cardThemes,
             binding.cardDesktopGrid,
+            binding.cardSmartDesktop,
+            binding.cardPrivacy,
+            binding.cardControlPanel,
             binding.cardOrganization,
             binding.cardExecutor,
             binding.cardSafety,
@@ -108,12 +111,44 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             isDark = theme.isDark
         )
 
+        BlurHelper.applyThemedSurfaceCard(
+            view = binding.layoutPrivacySystemNotice,
+            surfaceColor = ColorUtils.blendARGB(theme.surfaceColor, theme.accentColor, if (theme.isDark) 0.16f else 0.10f),
+            outlineColor = ColorUtils.setAlphaComponent(theme.accentColor, 115),
+            cornerRadiusDp = innerRadius,
+            alpha = maxOf(theme.settingsAlpha, 210).coerceIn(0, 255),
+            borderWidthDp = 1f,
+            isDark = theme.isDark
+        )
+        binding.ivPrivacyNoticeIcon.imageTintList = ColorStateList.valueOf(theme.accentColor)
+
         val regularTf = theme.typeface ?: Typeface.DEFAULT
         val boldTf = theme.typeface ?: Typeface.DEFAULT_BOLD
         val captionSp = (FrostTypographySp.CAPTION * theme.textScale).coerceIn(10f, 16f)
 
         binding.tvDesktopGridSummary.setTextColor(theme.textSecondaryColor)
         binding.tvDesktopGridSummary.typeface = regularTf
+
+        binding.tvSmartDesktopSubtitle.setTextColor(theme.textSecondaryColor)
+        binding.tvSmartDesktopSubtitle.typeface = regularTf
+        binding.tvSmartExcludedSummary.setTextColor(theme.textSecondaryColor)
+        binding.tvSmartExcludedSummary.typeface = regularTf
+
+        binding.tvPrivacySystemNotice.setTextColor(theme.textColor)
+        binding.tvPrivacySystemNotice.typeface = boldTf
+        binding.tvUnlockTimeoutLabel.setTextColor(theme.textColor)
+        binding.tvUnlockTimeoutLabel.typeface = regularTf
+        binding.tvPrivateGestureLabel.setTextColor(theme.textColor)
+        binding.tvPrivateGestureLabel.typeface = regularTf
+        binding.tvHideLabelsScopeLabel.setTextColor(theme.textSecondaryColor)
+        binding.tvHideLabelsScopeLabel.typeface = regularTf
+        binding.tvQuickPrivacyModeHint.setTextColor(theme.textSecondaryColor)
+        binding.tvQuickPrivacyModeHint.typeface = regularTf
+
+        binding.tvControlPanelGestureLabel.setTextColor(theme.textColor)
+        binding.tvControlPanelGestureLabel.typeface = regularTf
+        binding.tvControlPanelGestureHint.setTextColor(theme.textSecondaryColor)
+        binding.tvControlPanelGestureHint.typeface = regularTf
 
         binding.tvSuspendedCountInfo.setTextColor(theme.textSecondaryColor)
         binding.tvSuspendedCountInfo.typeface = regularTf
@@ -143,6 +178,12 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
         binding.tvThemePssStats.setTextColor(theme.textSecondaryColor)
         binding.tvThemePssStats.typeface = regularTf
         binding.tvThemePssStats.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSp)
+
+        binding.tvScrimIntensityLabel.setTextColor(theme.textColor)
+        binding.tvScrimIntensityLabel.typeface = regularTf
+        binding.tvScrimIntensityValue.setTextColor(theme.accentColor)
+        binding.tvScrimIntensityValue.typeface = boldTf
+        styleSlider(binding.sliderWallpaperScrimIntensity, theme)
 
         binding.tvExecutorStatusBanner.setTextColor(theme.textColor)
         binding.tvExecutorStatusBanner.typeface = regularTf
@@ -181,6 +222,9 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             binding.switchBlur,
             binding.switchHaptics,
             binding.switchAllowWidgetOverlap,
+            binding.switchSmartDesktopEnabled,
+            binding.switchHideAppLabels,
+            binding.switchQuickPrivacyMode,
             binding.switchAllowSystemApps
         ).forEach { sw ->
             sw.setTextColor(theme.textColor)
@@ -210,6 +254,10 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             binding.chipGroupDesktopCols,
             binding.chipGroupDesktopRows,
             binding.chipGroupDefaultFolderSize,
+            binding.chipGroupUnlockTimeout,
+            binding.chipGroupPrivateGesture,
+            binding.chipGroupHideLabelsScope,
+            binding.chipGroupControlPanelGesture,
             binding.chipGroupExecutor,
             binding.chipGroupMethod,
             binding.chipGroupDefaultTiming,
@@ -226,6 +274,8 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             binding.btnImportThemeZip,
             binding.btnImportThemeJson,
             binding.btnCopyAiInstructions,
+            binding.btnSettingsPrivateSpace,
+            binding.btnSettingsOpenControlPanel,
             binding.btnGrantShizuku,
             binding.btnImportDisabledApps,
             binding.btnExitSafeMode,
@@ -237,10 +287,16 @@ class SettingsHeaderAdapter : RecyclerView.Adapter<SettingsHeaderAdapter.HeaderV
             btn.iconTint = accentTint
         }
         listOf(
+            binding.btnOpenOptimizationCenter,
             binding.btnExportCurrentTheme,
             binding.btnPickThemeBackground,
             binding.btnShareThemeTemplate,
             binding.btnOpenStyleGallery,
+            binding.btnSmartExcludedApps,
+            binding.btnClearSmartHistory,
+            binding.btnSettingsLockedFolders,
+            binding.btnSettingsAddPrivateWidget,
+            binding.btnSettingsAddControlWidget,
             binding.btnSettingsReorganize,
             binding.btnOpenAccessibility,
             binding.btnOpenExactAlarms,

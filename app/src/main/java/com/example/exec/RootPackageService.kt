@@ -38,6 +38,31 @@ class RootPackageService : RootService() {
         }
 
         override fun runPackageCommand(action: String, packageName: String): String {
+            if (action == "disable_component" || action == "enable_component") {
+                if (!CommandExecutor.isValidComponentFlattened(packageName)) {
+                    return "ERR:Componente inválido"
+                }
+                val slash = packageName.indexOf('/')
+                val pkg = packageName.substring(0, slash)
+                val cls = packageName.substring(slash + 1)
+                val enable = action == "enable_component"
+                val direct = binderBridge.setComponentEnabled(pkg, cls, enabled = enable)
+                return if (direct.isSuccess) {
+                    "OK:BINDER:${if (enable) "component_enabled" else "component_disabled"}"
+                } else {
+                    val pmCmd = if (enable) "enable" else "disable"
+                    runShellFallback("pm", pmCmd, "$pkg/$cls")
+                }
+            }
+
+            if (action == "active_processes") {
+                return readAllActiveProcessesPss()
+            }
+
+            if (CommandExecutor.isValidControlAction(action, packageName)) {
+                return runControlCommand(action, packageName)
+            }
+
             if (!CommandExecutor.isValidPackageName(packageName)) {
                 return "ERR:Paquete inválido"
             }
@@ -66,6 +91,14 @@ class RootPackageService : RootService() {
                     }
                     disableResult
                 }
+                "force_stop" -> {
+                    val direct = binderBridge.forceStopPackage(packageName)
+                    if (direct.isSuccess) {
+                        "OK:BINDER:force_stopped"
+                    } else {
+                        runShellFallback("am", "force-stop", packageName)
+                    }
+                }
                 "suspend" -> {
                     val direct = binderBridge.setPackageSuspended(packageName, suspended = true)
                     if (direct.isSuccess) {
@@ -86,6 +119,68 @@ class RootPackageService : RootService() {
                 else -> "ERR:Acción no permitida"
             }
         }
+    }
+
+    private fun readAllActiveProcessesPss(): String {
+        val sb = StringBuilder()
+        var needsDumpsysFallback = false
+        var scannedCount = 0
+        val procDirs = java.io.File("/proc").listFiles()
+        if (procDirs != null) {
+            for (dir in procDirs) {
+                val pid = dir.name.toIntOrNull() ?: continue
+                val cmdline = try {
+                    java.io.File(dir, "cmdline").readText().substringBefore('\u0000').trim()
+                } catch (_: Throwable) {
+                    continue
+                }
+                val basePkg = cmdline.substringBefore(':')
+                if (basePkg.isEmpty() || !basePkg.contains('.') || basePkg.startsWith("/")) continue
+                scannedCount++
+                val rollupFile = java.io.File(dir, "smaps_rollup")
+                val rollupContent = try {
+                    if (rollupFile.canRead()) rollupFile.readText() else ""
+                } catch (_: Throwable) {
+                    ""
+                }
+                val pssKb = com.example.monitor.SystemTelemetryProvider.parseSmapsRollupPssKb(rollupContent)
+                if (pssKb == null) {
+                    needsDumpsysFallback = true
+                }
+                sb.append(basePkg).append('|').append(pid).append('|').append(pssKb ?: 0L).append('\n')
+            }
+        }
+        if (scannedCount == 0 || needsDumpsysFallback) {
+            val dumpRes = runShellFallback("dumpsys", "meminfo")
+            if (dumpRes.startsWith("OK:SHELL:")) {
+                val parsed = com.example.monitor.SystemTelemetryProvider
+                    .parseDumpsysMeminfoByProcessOutput(dumpRes.removePrefix("OK:SHELL:"))
+                if (scannedCount == 0 && parsed.isNotEmpty()) {
+                    parsed.forEach { (pkg, kb) ->
+                        sb.append(pkg).append("|0|").append(kb).append('\n')
+                    }
+                } else if (parsed.isNotEmpty()) {
+                    // Completar procesos cuya lectura directa de smaps_rollup devolvió 0
+                    val updated = StringBuilder()
+                    val covered = HashSet<String>()
+                    for (line in sb.toString().lineSequence()) {
+                        if (line.isBlank()) continue
+                        val parts = line.split('|')
+                        val pkg = parts.getOrNull(0).orEmpty()
+                        val pid = parts.getOrNull(1).orEmpty()
+                        val kb = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                        if (kb > 0L) {
+                            covered.add(pkg)
+                            updated.append(line).append('\n')
+                        } else if (covered.add(pkg)) {
+                            updated.append(pkg).append('|').append(pid).append('|').append(parsed[pkg] ?: 0L).append('\n')
+                        }
+                    }
+                    return "OK:$updated"
+                }
+            }
+        }
+        return "OK:$sb"
     }
 
     private fun readPackagePssKb(packageName: String): String {
@@ -154,6 +249,23 @@ class RootPackageService : RootService() {
             method.invoke(null, name) as? IBinder
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun runControlCommand(action: String, arg: String): String {
+        return when (action) {
+            CommandExecutor.ACTION_CONTROL_WIFI -> runShellFallback("svc", "wifi", arg)
+            CommandExecutor.ACTION_CONTROL_DATA -> runShellFallback("svc", "data", arg)
+            CommandExecutor.ACTION_CONTROL_BLUETOOTH -> {
+                val primary = runShellFallback("cmd", "bluetooth_manager", arg)
+                if (primary.startsWith("OK:")) primary else runShellFallback("svc", "bluetooth", arg)
+            }
+            CommandExecutor.ACTION_CONTROL_BRIGHTNESS -> {
+                val level = arg.toIntOrNull()?.coerceIn(0, 255)?.toString() ?: return "ERR:Brillo inválido"
+                runShellFallback("settings", "put", "system", "screen_brightness_mode", "0")
+                runShellFallback("settings", "put", "system", "screen_brightness", level)
+            }
+            else -> "ERR:Acción de control no permitida"
         }
     }
 

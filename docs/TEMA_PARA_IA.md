@@ -81,7 +81,7 @@ Si falta algún campo obligatorio de paleta o un color tiene sintaxis inválida,
 | `colors.accent` | `String` | No | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `"wallpaper"` | Color de acento principal (iconos activos, controles, barras de progreso, indicadores). |
 | `colors.surface` | `String` | No | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `"wallpaper"` | Color base de superficies translúcidas (cajón, ajustes, dock, tarjetas y widgets). |
 | `colors.text` | `String` | No | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `"wallpaper"` | Color principal de textos y tintes de iconos. |
-| `colors.scrim` | `String` | No | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `"wallpaper"` | Color del velo sobre el fondo de pantalla (el alfa en escritorio se limita internamente entre `24` y `140` para preservar legibilidad). |
+| `colors.scrim` | `String` | No | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `"wallpaper"` | Color del velo sobre el fondo de pantalla (admite alfa desde `0` hasta `140`, escalado por **Intensidad del velo** —`25%` por defecto— más un refuerzo adaptativo máx. `+10` tras reloj y dock). |
 | `colors.folderBorder` | `String?` | No | `null`, `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `null` | Color opcional del borde en carpetas minimizadas y abiertas. Si es `null`, usa un contorno derivado de `text`. |
 | `colors.glassBorder` | `String?` | No | `null`, `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `null` | Color opcional del borde luminoso cristal en dock, widgets y carpeta abierta. Si es `null`, se calcula según el modo claro/oscuro y `accent`. |
 | `colors.appBarTint` | `String?` | No | `null`, `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | `null` | Tinte opcional para el widget **Barra de apps** (liquid glass azul por defecto si es `null`). |
@@ -150,7 +150,7 @@ El desenfoque nativo de ventana y contenido requiere **Android 12+** (en Android
 
 | Campo | Tipo | Obligatorio | Valores permitidos | Predeterminado | Descripción |
 | --- | --- | --- | --- | --- | --- |
-| `background.imageFile` | `String?` | No | `null` o ruta `.webp`/`.png`/`.jpg`/`.jpeg` | `null` | Imagen de fondo integrada en el ZIP (se optimiza automáticamente a `background.webp` <= `1280` px). Si es `null`, se muestra el wallpaper real del sistema. |
+| `background.imageFile` | `String?` | No | `null` o ruta `.webp`/`.png`/`.jpg`/`.jpeg` | `null` | Imagen de fondo integrada en el ZIP (se optimiza automáticamente a `background.webp` a la resolución de pantalla del dispositivo, sin ampliar imágenes menores). Si es `null`, se muestra el wallpaper real del sistema. |
 | `background.scaleType` | `String` | No | `"centerCrop"`, `"fitCenter"` | `"centerCrop"` | Modo de escalado del fondo (acepta cualquier relación de aspecto). |
 | `background.focusX` | `Float` | No | `0.0` .. `1.0` | `0.5` | Punto focal horizontal al recortar con `centerCrop` (`0.0` izquierda, `0.5` centro, `1.0` derecha). |
 | `background.focusY` | `Float` | No | `0.0` .. `1.0` | `0.5` | Punto focal vertical al recortar con `centerCrop` (`0.0` arriba, `0.5` centro, `1.0` abajo). |
@@ -191,16 +191,16 @@ Frost Launcher combina las preferencias del tema con el perfil de rendimiento (`
 - **Número máximo de entradas en el ZIP:** `24` archivos.
 - **Tamaño máximo de `theme.json`:** `128 KB` (`131 072` bytes).
 - **Tamaño máximo de imagen de fondo:** `20 MB` en disco (`20 971 520` bytes), cualquier relación de aspecto, hasta **`16384 px`** por lado y **`120 MP`** (`120 000 000` píxeles totales). Los límites se inspeccionan primero sin cargar píxeles (`inJustDecodeBounds`).
-- **Presupuesto RAM y copia diaria optimizada:** la imagen de fondo nunca se carga entera en RAM; se decodifica reducida con `inSampleSize` y `Bitmap.Config.RGB_565` cumpliendo **lado mayor `<= 1280` px** (`MAX_BG_DIMENSION_PX = 1280`) y **consumo `<= 4 MB` en RAM** (`MAX_DECODED_BG_MEMORY_BYTES`), y se guarda en `background.webp` (WebP calidad `85`) para el uso diario.
+- **Presupuesto RAM y copia diaria optimizada:** la imagen de fondo nunca se carga entera en RAM; se decodifica al lado largo real de la pantalla del dispositivo (+`10%` de margen, techo `MAX_BG_DIMENSION_PX = 2880` px, nunca ampliando por encima del origen) con `ImageDecoder.setTargetSize` o `createScaledBitmap` con filtro en **`Bitmap.Config.ARGB_8888`** (promovida a **`Bitmap.Config.HARDWARE`** para mostrarla con filtrado bilineal y matriz de recorte cacheada), manteniendo una única copia en RAM dentro de **`<= 16 MB`** (`MAX_DECODED_BG_MEMORY_BYTES`). Se guarda en `background.webp` (WebP calidad `92`) y la luminosidad se calcula aparte sobre una copia minúscula (`~48×84 px`).
 - **Tamaño máximo de fuente (`.ttf` / `.otf`):** `2 MB` (`2 097 152` bytes), con firma binaria válida (`00010000`, `OTTO`, `true`, `typ1` o `ttcf`).
 
 ### Resoluciones recomendadas de imagen de fondo
 - **Cualquier relación de aspecto soportada:** puedes incluir imágenes panorámicas, cuadradas o verticales (con `focusX` y `focusY` para elegir la zona importante en `centerCrop`), siempre `<= 20 MB`, `<= 16384 px` por lado y `<= 120 MP`.
 - **TECNO KJ6 (Android 13, pantalla 20.5:9 / ~1080 × 2460 px):**
-  - El importador genera automáticamente una copia diaria en **`.webp`** (`<= 1280 px` en el lado mayor, calidad `85`) para mantener bajo consumo de RAM y 60 fps fluidos.
-  - **Recomendación óptima si generas desde cero:** `720 × 1600` o `576 × 1280` en **`.webp`** (calidad `85%`, ~`120–450 KB`).
+  - El importador decodifica y guarda una copia diaria en **`.webp`** ajustada al lado largo real de la pantalla (`~1080 × 2460 px` con margen, calidad `92`, `ARGB_8888`) para evitar borrosidad y bandas manteniendo 60 fps fluidos.
+  - **Recomendación óptima si generas desde cero:** `1080 × 2460` (o `1080 × 2400`) en **`.webp`** (calidad `92%`, ~`250–900 KB`).
 - **Tablets / pantallas anchas:**
-  - `1280 × 800` o `1280 × 960` en `.webp`.
+  - `2560 × 1600` o `1920 × 1200` en `.webp`.
 
 ---
 
@@ -348,7 +348,7 @@ Quiero un tema con el siguiente estilo:
 [DESCRIBE AQUÍ TU IDEA: por ejemplo "Minimalista nórdico oscuro en azul glaciar", "Pastel cálido estilo cristal", etc.]
 
 Responde OBLIGATORIAMENTE en este orden exacto:
-1. Primero describe la paleta de colores elegida (accent, surface, text, scrim y bordes con sus códigos hexadecimales), la composición visual (contraste claro/oscuro, transparencias 0=opaco..1=transparente, radios y estilo glass/solid/minimal) y los recursos visuales opcionales recomendados (resolución 720x1600 o 576x1280 .webp para TECNO KJ6 y si requiere fuente .ttf/.otf).
+1. Primero describe la paleta de colores elegida (accent, surface, text, scrim y bordes con sus códigos hexadecimales), la composición visual (contraste claro/oscuro, transparencias 0=opaco..1=transparente, radios y estilo glass/solid/minimal) y los recursos visuales opcionales recomendados (resolución 1080x2460 .webp recomendada para TECNO KJ6 y si requiere fuente .ttf/.otf).
 2. Después entrega la estructura completa del archivo ZIP (árbol de carpetas y nombres exactos en rutas relativas sin '..' ni '/').
 3. Por último entrega el archivo `theme.json` completo, válido para `schemaVersion: 1`, respetando exactamente todos los nombres de campos y rangos permitidos en Frost Launcher (si no adjunto archivos reales de imagen o fuente, pon `"imageFile": null` y `"fontFile": null`).
 ```
@@ -367,7 +367,7 @@ Responde OBLIGATORIAMENTE en este orden exacto:
 - [ ] `typography.textScale` está entre `0.75` y `1.50`.
 - [ ] `animations.drawerDurationMs`, `folderDurationMs`, `launchDurationMs` y `folderOpenDurationMs` están entre `0` y `600`.
 - [ ] `widgets.style` es `"glass"`, `"solid"` o `"minimal"`, y `animations.folderOpenStyle` es `"expand"`, `"spring"` o `"fade"`.
-- [ ] Si `background.imageFile` no es `null`, la imagen existe en esa ruta relativa dentro del ZIP, mide `<= 20 MB`, `<= 16384 px` por lado, `<= 120 MP` y es `.webp`/`.png`/`.jpg`/`.jpeg` (se optimizará a `background.webp` <= 1280 px). `focusX` y `focusY` son opcionales entre `0.0` y `1.0`.
+- [ ] Si `background.imageFile` no es `null`, la imagen existe en esa ruta relativa dentro del ZIP, mide `<= 20 MB`, `<= 16384 px` por lado, `<= 120 MP` y es `.webp`/`.png`/`.jpg`/`.jpeg` (se optimizará a `background.webp` en `ARGB_8888`, calidad `92`, ajustada a la resolución real de pantalla sin ampliar imágenes menores). `focusX` y `focusY` son opcionales entre `0.0` y `1.0`.
 - [ ] Si incluyes `icons.glassGrain`, debe estar entre `0.0` y `0.08` (predeterminado `0.03`).
 - [ ] Si `typography.fontFile` no es `null`, el archivo existe en esa ruta relativa dentro del ZIP, mide `<= 2 MB` y es una fuente `.ttf` o `.otf` auténtica.
 - [ ] El ZIP completo tiene `<= 24` entradas, suma `<= 24 MB` descomprimido y **no contiene código ni ejecutables**.

@@ -148,7 +148,19 @@ object ThemePreviewDialogHelper {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(resolved.homeScrimColor)
+            val baseRgb = resolved.homeScrimColor and 0x00FFFFFF
+            val stops = com.example.theme.LuminanceAnalyzer.computeHomeScrimStopAlphas(
+                baseScrimColor = resolved.homeScrimColor,
+                bands = resolved.backgroundBandLuminance
+            )
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    (stops[0] shl 24) or baseRgb,
+                    (stops[1] shl 24) or baseRgb,
+                    (stops[2] shl 24) or baseRgb
+                )
+            )
         }
         desktopStage.addView(scrimView)
 

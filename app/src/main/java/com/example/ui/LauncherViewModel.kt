@@ -14,6 +14,8 @@ import com.example.data.db.DesktopItemEntity
 import com.example.data.db.FolderEntity
 import com.example.data.db.toAppEntry
 import com.example.data.prefs.FrostPreferences
+import com.example.data.prefs.PrivateSpaceGesture
+import com.example.data.prefs.UnlockTimeoutOption
 import com.example.monitor.DetectedDisabledApp
 import com.example.ui.common.FolderWithApps
 import com.example.ui.home.DesktopGridSnapshot
@@ -37,12 +39,15 @@ import java.lang.ref.WeakReference
 enum class OverlayScreen {
     NONE,
     DRAWER,
-    SETTINGS
+    SETTINGS,
+    OPTIMIZATION_CENTER,
+    PRIVATE_SPACE
 }
 
 data class OverlayState(
     val screen: OverlayScreen = OverlayScreen.NONE,
-    val focusSearch: Boolean = false
+    val focusSearch: Boolean = false,
+    val returnToSettings: Boolean = false
 )
 
 sealed interface LauncherActionEvent {
@@ -65,6 +70,9 @@ sealed interface LauncherActionEvent {
         val candidates: List<DetectedDisabledApp>,
         val title: String
     ) : LauncherActionEvent
+    data class RequestOpenPrivateSpace(val fromSettings: Boolean) : LauncherActionEvent
+    data object RequestManageLockedFolders : LauncherActionEvent
+    data object RequestOpenControlPanelSheet : LauncherActionEvent
 }
 
 /**
@@ -102,9 +110,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             initialValue = FrostPreferences()
         )
 
+    val hiddenPackages: StateFlow<Set<String>> = app.launcherRepository.hiddenPackages
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptySet()
+        )
+
+    /** Apps visibles en cajón, buscador, barra de apps y diálogos (excluye apps ocultas). */
+    val visibleApps: StateFlow<List<AppEntryEntity>> = combine(apps, hiddenPackages) { all, hidden ->
+        if (hidden.isEmpty()) all else all.filterNot { it.packageName in hidden }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    /** Apps ocultas en el Espacio privado (conservan estado congelado/descongelado). */
+    val hiddenApps: StateFlow<List<AppEntryEntity>> = combine(apps, hiddenPackages) { all, hidden ->
+        if (hidden.isEmpty()) emptyList() else all.filter { it.packageName in hidden }.sortedBy { it.label.lowercase() }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val foldersWithApps: StateFlow<List<FolderWithApps>> = combine(
         app.launcherRepository.folders,
-        apps
+        visibleApps
     ) { folders, appList ->
         val grouped = appList.filter { it.folderId.isNotBlank() }.groupBy { it.folderId }
         folders.mapNotNull { folder ->
@@ -120,7 +153,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     val desktopGrid: StateFlow<DesktopGridSnapshot> = combine(
         app.launcherRepository.desktopItems,
-        apps,
+        visibleApps,
         app.launcherRepository.folders,
         preferences
     ) { desktopItemsList, appList, folderList, prefs ->
@@ -176,6 +209,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val recoveryDisabledApps: StateFlow<List<DetectedDisabledApp>> =
         app.appPackageMonitor.recoveryDisabledApps
 
+    val smartDesktopSnapshot: StateFlow<com.example.smart.SmartDesktopSnapshot> =
+        app.smartDesktopManager.snapshot
+
+    val smartDesktopRevision: StateFlow<Long> =
+        app.smartDesktopManager.revisionFlow
+
+    val smartExcludedPackages: StateFlow<Set<String>> =
+        app.launcherRepository.smartExcludedPackages
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = emptySet()
+            )
+
     private val _overlayState = MutableStateFlow(OverlayState())
     val overlayState: StateFlow<OverlayState> = _overlayState.asStateFlow()
 
@@ -203,11 +250,43 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    fun openOptimizationCenter(fromSettings: Boolean = false) {
+        _openFolderId.value = null
+        CrashReporter.recordAction("Abrir Centro de optimización (fromSettings=$fromSettings)")
+        _overlayState.value = OverlayState(
+            screen = OverlayScreen.OPTIMIZATION_CENTER,
+            focusSearch = false,
+            returnToSettings = fromSettings
+        )
+    }
+
+    fun openPrivateSpace(fromSettings: Boolean = false) {
+        _openFolderId.value = null
+        CrashReporter.recordAction("Abrir Espacio privado (fromSettings=$fromSettings)")
+        _overlayState.value = OverlayState(
+            screen = OverlayScreen.PRIVATE_SPACE,
+            focusSearch = false,
+            returnToSettings = fromSettings
+        )
+    }
+
     fun closeOverlay() {
-        val current = _overlayState.value.screen
+        val state = _overlayState.value
+        val current = state.screen
         if (current != OverlayScreen.NONE) {
             CrashReporter.recordAction("Cerrar capa ($current)")
-            _overlayState.value = OverlayState(screen = OverlayScreen.NONE, focusSearch = false)
+            _overlayState.value = if ((current == OverlayScreen.OPTIMIZATION_CENTER || current == OverlayScreen.PRIVATE_SPACE) && state.returnToSettings) {
+                OverlayState(screen = OverlayScreen.SETTINGS, focusSearch = false, returnToSettings = false)
+            } else {
+                OverlayState(screen = OverlayScreen.NONE, focusSearch = false, returnToSettings = false)
+            }
+        }
+    }
+
+    fun closeAllOverlays() {
+        if (_overlayState.value.screen != OverlayScreen.NONE) {
+            CrashReporter.recordAction("Cerrar todas las capas")
+            _overlayState.value = OverlayState(screen = OverlayScreen.NONE, focusSearch = false, returnToSettings = false)
         }
     }
 
@@ -639,6 +718,182 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 DesktopWidgetConfig.encodeAppBarPackages(clean)
             )
         }
+    }
+
+    fun updateSmartWidgetConfig(widgetId: String, appCount: Int, periodDays: Int) {
+        if (widgetId.isBlank()) return
+        val safeCount = appCount.coerceIn(
+            DesktopWidgetConfig.MIN_SMART_APP_COUNT,
+            DesktopWidgetConfig.MAX_SMART_APP_COUNT
+        )
+        val safePeriod = if (periodDays >= DesktopWidgetConfig.MOST_USED_PERIOD_30_DAYS) {
+            DesktopWidgetConfig.MOST_USED_PERIOD_30_DAYS
+        } else {
+            DesktopWidgetConfig.DEFAULT_MOST_USED_PERIOD_DAYS
+        }
+        CrashReporter.recordAction("Configurar widget inteligente $widgetId (count=$safeCount, period=$safePeriod)")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.updateDesktopWidgetConfig(
+                widgetId,
+                DesktopWidgetConfig.encodeSmartWidgetConfig(safeCount, safePeriod)
+            )
+        }
+    }
+
+    fun updatePrivateSpaceWidgetConfig(widgetId: String, label: String, showCount: Boolean) {
+        if (widgetId.isBlank()) return
+        CrashReporter.recordAction("Configurar widget Espacio privado $widgetId (showCount=$showCount)")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.updateDesktopWidgetConfig(
+                widgetId,
+                DesktopWidgetConfig.encodePrivateSpaceConfig(label, showCount)
+            )
+        }
+    }
+
+    fun updateControlPanelWidgetConfig(widgetId: String, showMediaCard: Boolean) {
+        if (widgetId.isBlank()) return
+        CrashReporter.recordAction("Configurar widget Panel de control $widgetId (media=$showMediaCard)")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.updateDesktopWidgetConfig(
+                widgetId,
+                DesktopWidgetConfig.encodeControlPanelConfig(showMediaCard)
+            )
+        }
+    }
+
+    fun setControlPanelGesture(gesture: com.example.data.prefs.ControlPanelGesture) {
+        CrashReporter.recordAction("Gesto Panel de control -> ${gesture.key}")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setControlPanelGesture(gesture)
+        }
+    }
+
+    fun requestOpenControlPanelSheet() {
+        _overlayState.value = OverlayState(OverlayScreen.NONE)
+        _actionEvents.tryEmit(LauncherActionEvent.RequestOpenControlPanelSheet)
+    }
+
+    fun setSmartDesktopEnabled(enabled: Boolean) {
+        CrashReporter.recordAction("Escritorio inteligente -> $enabled")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.smartDesktopManager.setEnabled(enabled)
+        }
+    }
+
+    fun clearSmartDesktopHistory(onComplete: (() -> Unit)? = null) {
+        CrashReporter.recordAction("Borrar historial de Escritorio inteligente")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.smartDesktopManager.clearHistory()
+            if (onComplete != null) {
+                launch(Dispatchers.Main) { onComplete() }
+            }
+        }
+    }
+
+    fun setSmartExcludedPackages(packages: Set<String>) {
+        CrashReporter.recordAction("Actualizar apps excluidas de Escritorio inteligente (${packages.size})")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.smartDesktopManager.setExcludedPackages(packages)
+        }
+    }
+
+    // ==================== PRIVACIDAD v4c ====================
+
+    fun isAppHidden(packageName: String): Boolean = packageName in hiddenPackages.value
+
+    fun hideApp(packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty() || clean == app.packageName) return
+        CrashReporter.recordAction("Ocultar app en Espacio privado: $clean")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.smartDesktopManager.purgeHiddenPackage(clean)
+        }
+    }
+
+    fun hideApps(packages: Set<String>) {
+        val clean = packages.map { it.trim() }.filter { it.isNotEmpty() && it != app.packageName }
+        if (clean.isEmpty()) return
+        CrashReporter.recordAction("Ocultar ${clean.size} apps en Espacio privado")
+        viewModelScope.launch(Dispatchers.IO) {
+            for (pkg in clean) {
+                app.smartDesktopManager.purgeHiddenPackage(pkg)
+            }
+        }
+    }
+
+    fun unhideApp(packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        CrashReporter.recordAction("Mostrar app (sacar de Espacio privado): $clean")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.smartDesktopManager.onPackageUnhidden(clean)
+        }
+    }
+
+    fun setFolderLocked(folderId: String, locked: Boolean) {
+        if (folderId.isBlank()) return
+        CrashReporter.recordAction("Carpeta $folderId candado -> $locked")
+        if (locked) {
+            app.privacyManager.lockFolder(folderId)
+            if (_openFolderId.value == folderId) {
+                _openFolderId.value = null
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.launcherRepository.setFolderLocked(folderId, locked)
+        }
+    }
+
+    fun setUnlockTimeoutOption(option: UnlockTimeoutOption) {
+        CrashReporter.recordAction("Tiempo de desbloqueo -> ${option.key}")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setUnlockTimeoutOption(option)
+        }
+    }
+
+    fun setPrivateSpaceGesture(gesture: PrivateSpaceGesture) {
+        CrashReporter.recordAction("Gesto Espacio privado -> ${gesture.key}")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setPrivateSpaceGesture(gesture)
+        }
+    }
+
+    fun setHideAppLabelsEnabled(enabled: Boolean) {
+        CrashReporter.recordAction("Ocultar nombres -> $enabled")
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setHideAppLabelsEnabled(enabled)
+        }
+    }
+
+    fun setHideLabelsScope(desktop: Boolean, drawer: Boolean, folders: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setHideLabelsScope(desktop, drawer, folders)
+        }
+    }
+
+    fun setQuickPrivacyMode(active: Boolean) {
+        CrashReporter.recordAction("Modo privacidad rápido -> $active")
+        if (active) {
+            app.privacyManager.lockAllNow()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            app.preferencesRepository.setQuickPrivacyMode(active)
+        }
+    }
+
+    fun toggleQuickPrivacyMode(): Boolean {
+        val next = !preferences.value.quickPrivacyMode
+        setQuickPrivacyMode(next)
+        return next
+    }
+
+    fun requestOpenPrivateSpace(fromSettings: Boolean = false) {
+        _actionEvents.tryEmit(LauncherActionEvent.RequestOpenPrivateSpace(fromSettings))
+    }
+
+    fun requestManageLockedFolders() {
+        _actionEvents.tryEmit(LauncherActionEvent.RequestManageLockedFolders)
     }
 
     fun bringDesktopItemToFront(itemId: String) {

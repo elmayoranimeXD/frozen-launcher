@@ -18,9 +18,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.GridLayoutManager
+import android.view.GestureDetector
+import android.view.MotionEvent
 import com.example.R
 import com.example.data.db.AppEntryEntity
+import com.example.data.prefs.LabelHideScope
 import com.example.data.prefs.PerformanceProfile
+import com.example.data.prefs.PrivateSpaceGesture
 import com.example.databinding.FragmentAppDrawerBinding
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.LauncherViewModel
@@ -75,6 +79,7 @@ class AppDrawerFragment : Fragment() {
         val initialTheme = vm.resolvedTheme.value
         val appGridAdapter = AppGridAdapter(iconCache = vm.iconCache).apply {
             updateTheme(initialTheme)
+            setHideLabels(vm.preferences.value.shouldHideLabels(LabelHideScope.DRAWER))
             // Listeners asignables en onViewCreated que delegan en ViewModel (sin capturar Fragment/Activity)
             onAppClickListener = { entry, itemView ->
                 vm.requestLaunchApp(entry, itemView)
@@ -120,6 +125,49 @@ class AppDrawerFragment : Fragment() {
             override fun afterTextChanged(s: Editable?) = Unit
         })
 
+        // Gesto configurable para abrir el Espacio privado desde el cajón
+        val headerDoubleTapDetector = GestureDetector(
+            view.context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    if (vm.preferences.value.privateSpaceGesture == PrivateSpaceGesture.DOUBLE_TAP_HEADER) {
+                        HapticHelper.longPress(binding.drawerSearchCard, vm.preferences.value.hapticsEnabled)
+                        vm.requestOpenPrivateSpace(fromSettings = false)
+                        return true
+                    }
+                    return false
+                }
+            }
+        )
+        binding.tvDrawerStats.setOnTouchListener { _, event ->
+            headerDoubleTapDetector.onTouchEvent(event)
+            true
+        }
+        binding.drawerSearchCard.setOnTouchListener { _, event ->
+            headerDoubleTapDetector.onTouchEvent(event)
+            false
+        }
+        binding.drawerSearchCard.setOnLongClickListener {
+            if (vm.preferences.value.privateSpaceGesture == PrivateSpaceGesture.LONG_PRESS_SEARCH) {
+                HapticHelper.longPress(it, vm.preferences.value.hapticsEnabled)
+                vm.requestOpenPrivateSpace(fromSettings = false)
+                true
+            } else {
+                false
+            }
+        }
+        binding.etDrawerSearch.setOnLongClickListener {
+            if (vm.preferences.value.privateSpaceGesture == PrivateSpaceGesture.LONG_PRESS_SEARCH &&
+                binding.etDrawerSearch.text.isNullOrEmpty()
+            ) {
+                HapticHelper.longPress(it, vm.preferences.value.hapticsEnabled)
+                vm.requestOpenPrivateSpace(fromSettings = false)
+                true
+            } else {
+                false
+            }
+        }
+
         val focusInitial = pendingFocusOnReady || (arguments?.getBoolean(ARG_FOCUS_SEARCH, false) == true)
         pendingFocusOnReady = false
         if (focusInitial) {
@@ -129,9 +177,20 @@ class AppDrawerFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    vm.apps.collect { list ->
+                    vm.visibleApps.collect { list ->
                         allApps = list.toList()
                         applyFilter()
+                    }
+                }
+
+                launch {
+                    vm.preferences.collect { prefs ->
+                        _binding?.let { b ->
+                            adapter?.setHideLabels(
+                                prefs.shouldHideLabels(LabelHideScope.DRAWER),
+                                b.rvAllApps
+                            )
+                        }
                     }
                 }
 

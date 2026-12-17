@@ -115,11 +115,12 @@ class LauncherV3eTest {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Imagen de fondo grande, límites por bounds, WebP <= 1280px y foco
+    // 1. Imagen de fondo grande, límites por bounds, WebP a resolución real de pantalla y foco
     // -------------------------------------------------------------------------
 
     @Test
-    fun `theme background accepts large dimensions, saves 1280px WebP, parses focusX focusY, and rejects over-limit bounds without pixel allocation`() {
+    @Config(sdk = [36], qualifiers = "w360dp-h820dp-xxhdpi")
+    fun `theme background accepts large dimensions, saves screen-resolution ARGB_8888 WebP without upscaling, parses focusX focusY, and rejects over-limit bounds`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
         // 1a. Rechazar > 16384 px por lado leyendo solo bounds
@@ -148,26 +149,29 @@ class LauncherV3eTest {
         val mpErr = mpRes.exceptionOrNull() as ThemeValidationException
         assertEquals("background.imageFile", mpErr.report.blockingErrors.first().field)
 
-        // 1c. Imagen 2560x1280 -> genera copia diaria WebP con lado mayor <= 1280 px + preserva focusX/focusY
-        val bigPng = buildSamplePngBytes(2560, 1280, Color.DKGRAY)
+        // 1c. En pantalla TECNO KJ6 (1080x2460), una imagen 1080x2460 se conserva íntegra (> 1280 px) en WebP + preserva focusX/focusY
+        val targetMaxSide = ThemePackageManager.resolveTargetBackgroundMaxSidePx(context)
+        assertTrue("Con pantalla 1080x2460 el objetivo debe superar 2460 px (fue $targetMaxSide)", targetMaxSide >= 2460)
+
+        val kj6Png = buildSamplePngBytes(1080, 2460, Color.DKGRAY)
         val validZip = buildZipBytes(
             listOf(
                 "theme.json" to """
                     {
                       "schemaVersion": 1,
-                      "name": "Panoramico",
+                      "name": "KJ6 FullHD",
                       "background": {
-                        "imageFile": "pano.png",
+                        "imageFile": "kj6.png",
                         "scaleType": "centerCrop",
                         "focusX": 0.2,
                         "focusY": 0.85
                       }
                     }
                 """.trimIndent().toByteArray(),
-                "pano.png" to bigPng
+                "kj6.png" to kj6Png
             )
         )
-        val okStaged = ThemePackageManager.inspectAndStageStream(context, validZip.inputStream(), "pano.zip").getOrThrow()
+        val okStaged = ThemePackageManager.inspectAndStageStream(context, validZip.inputStream(), "kj6.zip").getOrThrow()
         try {
             assertEquals(ThemePackageManager.OPTIMIZED_BG_FILENAME, okStaged.spec.background.imageFile)
             assertEquals(0.2f, okStaged.spec.background.focusX, 0.001f)
@@ -177,10 +181,31 @@ class LauncherV3eTest {
             assertTrue(savedWebp.exists())
             val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(savedWebp.absolutePath, opts)
-            assertTrue("El lado mayor debe estar <= 1280 px", maxOf(opts.outWidth, opts.outHeight) <= 1280)
+            assertEquals(1080, opts.outWidth)
+            assertEquals(2460, opts.outHeight)
             assertNotNull(okStaged.backgroundBitmap)
+            assertTrue(okStaged.backgroundBitmap!!.config != Bitmap.Config.RGB_565)
         } finally {
             okStaged.stagingDir.deleteRecursively()
+        }
+
+        // 1d. Imagen más pequeña que la pantalla (400x600) nunca se amplía
+        val smallPng = buildSamplePngBytes(400, 600, Color.CYAN)
+        val smallZip = buildZipBytes(
+            listOf(
+                "theme.json" to """{"schemaVersion":1,"name":"SmallSrc","background":{"imageFile":"small.png"}}""".toByteArray(),
+                "small.png" to smallPng
+            )
+        )
+        val smallStaged = ThemePackageManager.inspectAndStageStream(context, smallZip.inputStream(), "small.zip").getOrThrow()
+        try {
+            val savedSmall = File(smallStaged.stagingDir, ThemePackageManager.OPTIMIZED_BG_FILENAME)
+            val smallOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(savedSmall.absolutePath, smallOpts)
+            assertEquals(400, smallOpts.outWidth)
+            assertEquals(600, smallOpts.outHeight)
+        } finally {
+            smallStaged.stagingDir.deleteRecursively()
         }
 
         // 1d. Verificar matriz de FocalCropHelper según focusX/focusY
@@ -531,7 +556,7 @@ class LauncherV3eTest {
         ).writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, FrostDatabase::class.java, dbName)
-            .addMigrations(FrostDatabase.MIGRATION_5_6)
+            .addMigrations(*FrostDatabase.ALL_MIGRATIONS)
             .allowMainThreadQueries()
             .build()
         try {

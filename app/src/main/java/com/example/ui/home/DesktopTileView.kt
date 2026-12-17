@@ -59,6 +59,7 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
     private var spanX: Int = 1
     private var spanY: Int = 1
     private var folderTitleScaleFactor: Float = 1.0f
+    private var hideLabel: Boolean = false
     private var appliedThemeSig: Int = 0
 
     private var currentThemeSnapshot: ResolvedFrostTheme = ResolvedFrostTheme()
@@ -85,18 +86,22 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         theme: ResolvedFrostTheme,
         rowsCount: Int,
         globalFolderTitleScale: Float = 1.0f,
-        rowIndex: Int = tile.row
+        rowIndex: Int = tile.row,
+        hideLabel: Boolean = false
     ) {
         val spanChanged = spanX != tile.spanX || spanY != tile.spanY
+        val hideChanged = this.hideLabel != hideLabel
         boundTile = tile
         spanX = tile.spanX
         spanY = tile.spanY
+        this.hideLabel = hideLabel
+        labelView.visibility = if (hideLabel) View.GONE else View.VISIBLE
         folderTitleScaleFactor = when (tile) {
             is DesktopTileModel.AppTile -> 1.0f
             is DesktopTileModel.FolderTile -> tile.effectiveTitleScale(globalFolderTitleScale)
             is DesktopTileModel.WidgetTile -> 1.0f
         }
-        if (gridRows != rowsCount || spanChanged) {
+        if (gridRows != rowsCount || spanChanged || hideChanged) {
             gridRows = rowsCount
             labelView.maxLines = when {
                 spanX > 1 && spanY == 1 -> 1
@@ -114,7 +119,7 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
                 val state = AppStateStyler.stateForApp(isSuspended = app.isSuspended)
                 AppStateStyler.applyIconState(
                     iconView = iconView,
-                    labelView = labelView,
+                    labelView = if (hideLabel) null else labelView,
                     badgeView = badgeView,
                     containerView = this,
                     state = state,
@@ -127,26 +132,33 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
 
             is DesktopTileModel.FolderTile -> {
                 labelView.text = tile.folder.name
+                val isLocked = tile.folder.isLocked
                 AppStateStyler.applyIconState(
                     iconView = iconView,
-                    labelView = labelView,
+                    labelView = if (hideLabel) null else labelView,
                     badgeView = badgeView,
                     containerView = this,
                     state = AppVisualState.NORMAL,
                     theme = theme
                 )
-                badgeView.visibility = if (tile.hasSuspendedApps) View.VISIBLE else View.GONE
+                badgeView.visibility = if (!isLocked && tile.hasSuspendedApps) View.VISIBLE else View.GONE
                 val count = tile.apps.size
-                contentDescription = "${tile.folder.name}, carpeta con $count aplicaciones"
+                contentDescription = if (isLocked) {
+                    context.getString(R.string.folder_locked_content_desc, tile.folder.name)
+                } else {
+                    "${tile.folder.name}, carpeta con $count aplicaciones"
+                }
                 iconCache.applyIconCornerOutline(iconView, 0f)
                 iconView.setImageDrawable(
                     FolderPreviewDrawable(
-                        apps = tile.apps,
+                        apps = if (isLocked) emptyList() else tile.apps,
                         iconCache = iconCache,
                         theme = theme,
                         density = resources.displayMetrics.density,
                         spanX = spanX,
-                        spanY = spanY
+                        spanY = spanY,
+                        isLocked = isLocked,
+                        lockDrawable = if (isLocked) ContextCompat.getDrawable(context, R.drawable.ic_lock) else null
                     )
                 )
             }
@@ -163,14 +175,17 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
                 iconCache.bindIcon(iconView, tile.app.packageName)
             }
             is DesktopTileModel.FolderTile -> {
+                val isLocked = tile.folder.isLocked
                 iconView.setImageDrawable(
                     FolderPreviewDrawable(
-                        apps = tile.apps,
+                        apps = if (isLocked) emptyList() else tile.apps,
                         iconCache = iconCache,
                         theme = theme,
                         density = resources.displayMetrics.density,
                         spanX = spanX,
-                        spanY = spanY
+                        spanY = spanY,
+                        isLocked = isLocked,
+                        lockDrawable = if (isLocked) ContextCompat.getDrawable(context, R.drawable.ic_lock) else null
                     )
                 )
             }
@@ -188,6 +203,8 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         spanX = 1
         spanY = 1
         folderTitleScaleFactor = 1.0f
+        hideLabel = false
+        labelView.visibility = View.VISIBLE
         iconView.setImageDrawable(null)
         setOnClickListener(null)
         setOnLongClickListener(null)
@@ -226,15 +243,16 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         val textLum = LuminanceAnalyzer.relativeLuminance(theme.textColor)
         if (textLum > 0.50) {
             when {
-                bandLum > 0.52f -> labelView.setShadowLayer(6f, 0f, 2f, 0xCC000000.toInt())
-                bandLum > 0.30f -> labelView.setShadowLayer(4.8f, 0f, 1.5f, 0x99000000.toInt())
-                else -> labelView.setShadowLayer(3.6f, 0f, 1.2f, 0x6E000000.toInt())
+                bandLum > 0.62f -> labelView.setShadowLayer(7.2f, 0f, 2f, 0xE6000000.toInt())
+                bandLum > 0.45f -> labelView.setShadowLayer(6f, 0f, 1.8f, 0xCC000000.toInt())
+                bandLum > 0.28f -> labelView.setShadowLayer(4.8f, 0f, 1.5f, 0x99000000.toInt())
+                else -> labelView.setShadowLayer(3.6f, 0f, 1.2f, 0x72000000.toInt())
             }
         } else {
             if (bandLum < 0.45f) {
-                labelView.setShadowLayer(4.5f, 0f, 1f, 0x7AFFFFFF.toInt())
+                labelView.setShadowLayer(5.5f, 0f, 1.2f, 0x99FFFFFF.toInt())
             } else {
-                labelView.setShadowLayer(3.2f, 0f, 1f, 0x52FFFFFF.toInt())
+                labelView.setShadowLayer(3.2f, 0f, 1f, 0x56FFFFFF.toInt())
             }
         }
 
@@ -253,19 +271,27 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         val horizPad = dp(6)
         val availTextW = (measuredW - horizPad * 2).coerceAtLeast(1)
         val maxTextH = if (spanY >= 2) (measuredH * 0.24f).toInt() else (measuredH * 0.38f).toInt()
-        labelView.measure(
-            MeasureSpec.makeMeasureSpec(availTextW, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(maxTextH.coerceAtLeast(dp(18)), MeasureSpec.AT_MOST)
-        )
+        if (!hideLabel) {
+            labelView.measure(
+                MeasureSpec.makeMeasureSpec(availTextW, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(maxTextH.coerceAtLeast(dp(18)), MeasureSpec.AT_MOST)
+            )
+        } else {
+            labelView.measure(
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.EXACTLY)
+            )
+        }
 
-        val gap = dp(4)
+        val labelSpaceH = if (hideLabel) 0 else labelView.measuredHeight
+        val gap = if (hideLabel) 0 else dp(4)
         val iconW: Int
         val iconH: Int
         if (spanX > 1 || spanY > 1) {
             val insetH = dp(10)
             val insetV = dp(8)
             val availW = (measuredW - insetH * 2).coerceAtLeast(dp(44))
-            val availH = (measuredH - labelView.measuredHeight - gap - insetV).coerceAtLeast(dp(40))
+            val availH = (measuredH - labelSpaceH - gap - insetV).coerceAtLeast(dp(40))
             if (spanX >= 2 && spanY >= 2) {
                 val side = minOf(availW, availH)
                 iconW = side
@@ -275,7 +301,7 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
                 iconH = availH
             }
         } else {
-            val maxIconByH = (measuredH - labelView.measuredHeight - gap - dp(8)).coerceAtLeast(dp(28))
+            val maxIconByH = (measuredH - labelSpaceH - gap - dp(8)).coerceAtLeast(dp(28))
             val maxIconByW = (measuredW * 0.68f).toInt().coerceAtLeast(dp(28))
             val targetIcon = dp(52)
             val iconSize = minOf(targetIcon, maxIconByH, maxIconByW)
@@ -301,9 +327,9 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         val h = b - t
         val iconW = iconView.measuredWidth
         val iconH = iconView.measuredHeight
-        val labelW = labelView.measuredWidth
-        val labelH = labelView.measuredHeight
-        val gap = dp(4)
+        val labelW = if (hideLabel) 0 else labelView.measuredWidth
+        val labelH = if (hideLabel) 0 else labelView.measuredHeight
+        val gap = if (hideLabel) 0 else dp(4)
         val contentH = iconH + gap + labelH
         val topOffset = ((h - contentH) / 2).coerceAtLeast(dp(2))
 
@@ -316,9 +342,13 @@ class DesktopTileView(context: Context) : ViewGroup(context) {
         val badgeBottom = (topOffset + iconH + dp(2)).coerceAtMost(h)
         badgeView.layout(badgeRight - badgeW, badgeBottom - badgeH, badgeRight, badgeBottom)
 
-        val labelLeft = (w - labelW) / 2
-        val labelTop = topOffset + iconH + gap
-        labelView.layout(labelLeft, labelTop, labelLeft + labelW, (labelTop + labelH).coerceAtMost(h))
+        if (!hideLabel) {
+            val labelLeft = (w - labelW) / 2
+            val labelTop = topOffset + iconH + gap
+            labelView.layout(labelLeft, labelTop, labelLeft + labelW, (labelTop + labelH).coerceAtMost(h))
+        } else {
+            labelView.layout(0, 0, 0, 0)
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

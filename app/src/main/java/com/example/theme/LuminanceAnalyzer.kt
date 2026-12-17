@@ -97,7 +97,7 @@ object LuminanceAnalyzer {
             }
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val decoded = BitmapFactory.decodeFile(bgFile.absolutePath, opts) ?: return null
             try {
@@ -108,6 +108,33 @@ object LuminanceAnalyzer {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * Calcula los alfas [arriba, centro, abajo] del velo vertical del escritorio:
+     * - Respeta alfa base desde 0 (permite eliminar por completo el velo).
+     * - Limita el refuerzo adaptativo a un máximo de +10 de alfa en las franjas superior
+     *   (bajo el reloj) e inferior (bajo el dock), dejando casi limpia la franja central.
+     */
+    fun computeHomeScrimStopAlphas(
+        baseScrimColor: Int,
+        bands: BackgroundBandLuminance
+    ): IntArray {
+        val baseAlpha = Color.alpha(baseScrimColor).coerceIn(0, 140)
+        val topBoost = if (bands.top > 0.55f) {
+            (((bands.top - 0.55f) / 0.45f) * 10f).toInt().coerceIn(0, 10)
+        } else {
+            0
+        }
+        val botBoost = if (bands.bottom > 0.55f) {
+            (((bands.bottom - 0.55f) / 0.45f) * 10f).toInt().coerceIn(0, 10)
+        } else {
+            0
+        }
+        val topAlpha = (baseAlpha + topBoost).coerceIn(0, 150)
+        val midAlpha = if (baseAlpha == 0) 0 else (baseAlpha * 0.25f).toInt().coerceIn(0, 16)
+        val botAlpha = (baseAlpha + botBoost).coerceIn(0, 150)
+        return intArrayOf(topAlpha, midAlpha, botAlpha)
     }
 
     fun save(themeDir: File, bands: BackgroundBandLuminance) {

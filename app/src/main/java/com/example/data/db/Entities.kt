@@ -2,6 +2,7 @@ package com.example.data.db
 
 import android.content.pm.ApplicationInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "app_entries")
@@ -105,7 +106,9 @@ data class FolderEntity(
     /** Alto en celdas en escritorio (0 = usar ajuste global, 1..2). */
     val minimizedSpanY: Int = 0,
     /** Escala de texto del título de la carpeta (0f = usar ajuste global, 0.75..1.50). */
-    val titleScaleOverride: Float = 0f
+    val titleScaleOverride: Float = 0f,
+    /** true si la carpeta exige autenticación para abrirse y muestra candado en el escritorio. */
+    val isLocked: Boolean = false
 ) {
     companion object {
         const val PRESET_SMALL = 0
@@ -164,4 +167,68 @@ data class DesktopItemEntity(
         fun widgetId(uuid: String): String = "widget:$uuid"
     }
 }
+
+/**
+ * Registro diario de RAM liberada (en kB) al congelar/detener aplicaciones,
+ * usado para el gráfico de barras de los últimos 7 días en el Centro de optimización.
+ */
+@Entity(tableName = "freed_ram_daily")
+data class FreedRamDailyEntity(
+    @PrimaryKey val dateKey: String,
+    val freedKb: Long = 0L,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Receptores BOOT_COMPLETED desactivados desde el Centro de optimización,
+ * guardados para poder restaurar todos de forma segura y reversible.
+ */
+@Entity(tableName = "disabled_boot_receivers")
+data class DisabledBootReceiverEntity(
+    @PrimaryKey val componentFlattened: String,
+    val packageName: String,
+    val receiverClass: String,
+    val appLabel: String,
+    val disabledAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Historial local de aperturas de aplicaciones desde el launcher (v4b: Escritorio inteligente).
+ * Se escribe por lotes en segundo plano y conserva como máximo 90 días.
+ */
+@Entity(
+    tableName = "app_launch_events",
+    indices = [
+        Index(value = ["timestampMs"]),
+        Index(value = ["packageName"])
+    ]
+)
+data class AppLaunchEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val packageName: String,
+    val timestampMs: Long,
+    /** Hora del día local (0..23) al abrir la aplicación. */
+    val hourOfDay: Int,
+    /** true si fue sábado o domingo; false en días laborables. */
+    val isWeekend: Boolean
+)
+
+/**
+ * Aplicaciones excluidas del Escritorio inteligente: nunca se registran ni se sugieren.
+ */
+@Entity(tableName = "smart_desktop_excluded")
+data class SmartDesktopExcludedEntity(
+    @PrimaryKey val packageName: String,
+    val addedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Aplicaciones ocultas en el Espacio privado (v4c).
+ * Desaparecen del escritorio, cajón, buscador, barra de apps, widgets inteligentes y carpetas.
+ */
+@Entity(tableName = "hidden_apps")
+data class HiddenAppEntity(
+    @PrimaryKey val packageName: String,
+    val hiddenAtMs: Long = System.currentTimeMillis()
+)
 

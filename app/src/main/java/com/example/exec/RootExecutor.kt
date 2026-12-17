@@ -84,6 +84,102 @@ class RootExecutor(private val context: Context) : CommandExecutor {
         return executeAction(action, packageName, fallbackCmd)
     }
 
+    override suspend fun forceStopPackage(packageName: String): CommandResult {
+        return executeAction("force_stop", packageName, "am force-stop $packageName")
+    }
+
+    override suspend fun readActiveUserProcessesPss(): CommandResult = withContext(Dispatchers.IO) {
+        val service = getOrBindRootService()
+        if (service != null) {
+            try {
+                val raw = service.runPackageCommand("active_processes", CommandExecutor.INTERNAL_QUERY_TOKEN)
+                if (raw.startsWith("OK:")) {
+                    return@withContext CommandResult.Success(
+                        output = raw.removePrefix("OK:"),
+                        transport = "root_service_proc"
+                    )
+                }
+            } catch (_: Throwable) {
+                rootService = null
+            }
+        }
+        val dumpFallback = runRootShellFallback(CommandExecutor.INTERNAL_QUERY_TOKEN, "dumpsys meminfo")
+        if (dumpFallback is CommandResult.Success) {
+            val map = com.example.monitor.SystemTelemetryProvider.parseDumpsysMeminfoByProcessOutput(dumpFallback.output)
+            val formatted = buildString {
+                map.forEach { (pkg, kb) -> append(pkg).append("|0|").append(kb).append('\n') }
+            }
+            return@withContext CommandResult.Success(
+                output = formatted,
+                transport = "root_dumpsys_fallback"
+            )
+        }
+        dumpFallback
+    }
+
+    override suspend fun setComponentEnabled(
+        packageName: String,
+        receiverClass: String,
+        enabled: Boolean
+    ): CommandResult = withContext(Dispatchers.IO) {
+        val fullClass = if (receiverClass.startsWith(".")) "$packageName$receiverClass" else receiverClass
+        val flattened = "$packageName/$fullClass"
+        if (!CommandExecutor.isValidComponentFlattened(flattened)) {
+            return@withContext CommandResult.Failure("Componente inválido: $flattened")
+        }
+        val action = if (enabled) "enable_component" else "disable_component"
+        val service = getOrBindRootService()
+        if (service != null) {
+            try {
+                val raw = service.runPackageCommand(action, flattened)
+                if (raw.startsWith("OK:")) {
+                    return@withContext CommandResult.Success(
+                        output = raw.removePrefix("OK:"),
+                        transport = "root_service_component"
+                    )
+                }
+            } catch (_: Throwable) {
+                rootService = null
+            }
+        }
+        val pmCmd = if (enabled) "enable" else "disable"
+        runRootShellFallback(packageName, "pm $pmCmd $flattened")
+    }
+
+    override suspend fun executeControlAction(
+        action: String,
+        argument: String
+    ): CommandResult = withContext(Dispatchers.IO) {
+        if (!CommandExecutor.isValidControlAction(action, argument)) {
+            return@withContext CommandResult.Failure("Acción de control inválida: $action")
+        }
+        val service = getOrBindRootService()
+        if (service != null) {
+            try {
+                val raw = service.runPackageCommand(action, argument)
+                if (raw.startsWith("OK:")) {
+                    return@withContext CommandResult.Success(
+                        output = raw.removePrefix("OK:"),
+                        transport = "root_service_control"
+                    )
+                }
+            } catch (_: Throwable) {
+                rootService = null
+            }
+        }
+        val fallbackCmds: Array<String> = when (action) {
+            CommandExecutor.ACTION_CONTROL_WIFI -> arrayOf("svc wifi $argument")
+            CommandExecutor.ACTION_CONTROL_DATA -> arrayOf("svc data $argument")
+            CommandExecutor.ACTION_CONTROL_BLUETOOTH -> arrayOf("cmd bluetooth_manager $argument || svc bluetooth $argument")
+            CommandExecutor.ACTION_CONTROL_BRIGHTNESS -> arrayOf(
+                "settings put system screen_brightness_mode 0",
+                "settings put system screen_brightness $argument"
+            )
+            else -> return@withContext CommandResult.Failure("Acción no permitida")
+        }
+        runRootShellFallback(CommandExecutor.INTERNAL_QUERY_TOKEN, *fallbackCmds)
+    }
+
     override suspend fun readPackagePssKb(packageName: String): Long? = withContext(Dispatchers.IO) {
         if (!CommandExecutor.isValidPackageName(packageName)) return@withContext null
         withTimeoutOrNull(450L) {

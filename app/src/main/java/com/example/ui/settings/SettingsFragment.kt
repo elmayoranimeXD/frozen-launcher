@@ -42,13 +42,16 @@ import com.example.R
 import com.example.crash.CrashReporter
 import com.example.monitor.FramePerformanceMonitor
 import com.example.data.db.AppEntryEntity
+import com.example.data.prefs.ControlPanelGesture
 import com.example.data.prefs.DefaultSuspendTiming
 import com.example.data.prefs.ExecutorPreference
 import com.example.data.prefs.FrostPreferences
 import com.example.data.prefs.PerformanceProfile
+import com.example.data.prefs.PrivateSpaceGesture
 import com.example.data.prefs.ScreenOffSuspendTiming
 import com.example.data.prefs.SuspendCommandMethod
 import com.example.data.prefs.ThemeMode
+import com.example.data.prefs.UnlockTimeoutOption
 import com.example.databinding.FragmentSettingsBinding
 import com.example.databinding.ItemCrashReportRowBinding
 import com.example.databinding.ItemInstalledThemeRowBinding
@@ -386,6 +389,11 @@ class SettingsFragment : Fragment() {
             vm.requestEmergencyUnsuspendAll()
         }
 
+        hb.btnOpenOptimizationCenter.setOnClickListener {
+            HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
+            vm.openOptimizationCenter(fromSettings = true)
+        }
+
         hb.btnSettingsReorganize.setOnClickListener {
             HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
             vm.requestReorganize()
@@ -463,6 +471,28 @@ class SettingsFragment : Fragment() {
                 importThemeLauncher.launch(arrayOf("*/*"))
             }
         }
+
+        hb.sliderWallpaperScrimIntensity.addOnChangeListener { _, value, fromUser ->
+            val pct = value.roundToInt().coerceIn(0, 100)
+            hb.tvScrimIntensityValue.text = "$pct%"
+            if (fromUser && !isBindingPrefs) {
+                val intensity = (pct / 100f).coerceIn(0f, 1f)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    app.preferencesRepository.setWallpaperScrimIntensity(intensity)
+                }
+            }
+        }
+        hb.sliderWallpaperScrimIntensity.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) = Unit
+            override fun onStopTrackingTouch(slider: Slider) {
+                if (!isBindingPrefs) {
+                    val intensity = (slider.value.roundToInt().coerceIn(0, 100) / 100f).coerceIn(0f, 1f)
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        app.preferencesRepository.setWallpaperScrimIntensity(intensity)
+                    }
+                }
+            }
+        })
 
         hb.btnExportCurrentTheme.setOnClickListener {
             HapticHelper.tap(it, vm.preferences.value.hapticsEnabled)
@@ -581,6 +611,154 @@ class SettingsFragment : Fragment() {
                     }
                 }
             }
+        }
+
+        hb.switchSmartDesktopEnabled.setOnCheckedChangeListener { btn, isChecked ->
+            if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
+            vm.setSmartDesktopEnabled(isChecked)
+        }
+
+        hb.btnSmartExcludedApps.setOnClickListener { v ->
+            val ctx = context ?: return@setOnClickListener
+            if (!isAdded) return@setOnClickListener
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            SmartDesktopDialogsHelper.showExcludedAppsDialog(
+                context = ctx,
+                currentExcluded = vm.smartExcludedPackages.value,
+                allApps = vm.visibleApps.value,
+                iconCache = application.iconCache,
+                theme = vm.resolvedTheme.value,
+                onSaveExcluded = { updated ->
+                    vm.setSmartExcludedPackages(updated)
+                    _binding?.let { b ->
+                        Snackbar.make(
+                            b.settingsRoot,
+                            getString(R.string.smart_desktop_excluded_saved, updated.size),
+                            Snackbar.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+        }
+
+        hb.btnClearSmartHistory.setOnClickListener { v ->
+            val ctx = context ?: return@setOnClickListener
+            if (!isAdded) return@setOnClickListener
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            MaterialAlertDialogBuilder(ctx)
+                .setTitle(R.string.smart_desktop_clear_history_title)
+                .setMessage(R.string.smart_desktop_clear_history_message)
+                .setPositiveButton(R.string.smart_desktop_clear_history_btn) { _, _ ->
+                    if (!isAdded) return@setPositiveButton
+                    vm.clearSmartDesktopHistory {
+                        _binding?.let { b ->
+                            Snackbar.make(
+                                b.settingsRoot,
+                                R.string.smart_desktop_clear_history_done,
+                                Snackbar.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .showFrostThemed(vm.resolvedTheme.value)
+        }
+
+        // ---- Privacidad (v4c) ----
+        hb.btnSettingsPrivateSpace.setOnClickListener { v ->
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            vm.requestOpenPrivateSpace(fromSettings = true)
+        }
+
+        hb.btnSettingsLockedFolders.setOnClickListener { v ->
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            vm.requestManageLockedFolders()
+        }
+
+        hb.btnSettingsAddPrivateWidget.setOnClickListener { v ->
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            vm.addDesktopWidget(
+                widgetType = com.example.ui.home.DesktopWidgetType.PRIVATE_SPACE,
+                preferredPage = 0,
+                overrideSpanX = 2,
+                overrideSpanY = 1
+            )
+            Snackbar.make(v, R.string.privacy_add_desktop_widget_added, Snackbar.LENGTH_SHORT).show()
+        }
+
+        hb.chipGroupUnlockTimeout.setOnCheckedStateChangeListener { group, checkedIds ->
+            if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
+            val option = when (checkedIds.first()) {
+                R.id.chipUnlockTimeout30s -> UnlockTimeoutOption.THIRTY_SECONDS
+                R.id.chipUnlockTimeoutScreenOff -> UnlockTimeoutOption.UNTIL_SCREEN_OFF
+                else -> UnlockTimeoutOption.TWO_MINUTES
+            }
+            vm.setUnlockTimeoutOption(option)
+        }
+
+        hb.chipGroupPrivateGesture.setOnCheckedStateChangeListener { group, checkedIds ->
+            if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
+            val gesture = when (checkedIds.first()) {
+                R.id.chipGestureLongPressSearch -> PrivateSpaceGesture.LONG_PRESS_SEARCH
+                R.id.chipGestureDisabled -> PrivateSpaceGesture.DISABLED
+                else -> PrivateSpaceGesture.DOUBLE_TAP_HEADER
+            }
+            vm.setPrivateSpaceGesture(gesture)
+        }
+
+        hb.switchHideAppLabels.setOnCheckedChangeListener { btn, isChecked ->
+            if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
+            vm.setHideAppLabelsEnabled(isChecked)
+        }
+
+        val scopeListener = android.widget.CompoundButton.OnCheckedChangeListener { btn, _ ->
+            if (isBindingPrefs || !isAdded) return@OnCheckedChangeListener
+            HapticHelper.tap(btn, vm.preferences.value.hapticsEnabled)
+            vm.setHideLabelsScope(
+                desktop = hb.chipHideScopeDesktop.isChecked,
+                drawer = hb.chipHideScopeDrawer.isChecked,
+                folders = hb.chipHideScopeFolders.isChecked
+            )
+        }
+        hb.chipHideScopeDesktop.setOnCheckedChangeListener(scopeListener)
+        hb.chipHideScopeDrawer.setOnCheckedChangeListener(scopeListener)
+        hb.chipHideScopeFolders.setOnCheckedChangeListener(scopeListener)
+
+        hb.switchQuickPrivacyMode.setOnCheckedChangeListener { btn, isChecked ->
+            if (isBindingPrefs || !isAdded) return@setOnCheckedChangeListener
+            HapticHelper.toggle(btn, vm.preferences.value.hapticsEnabled)
+            vm.setQuickPrivacyMode(isChecked)
+        }
+
+        hb.chipGroupControlPanelGesture.setOnCheckedStateChangeListener { group, checkedIds ->
+            if (isBindingPrefs || checkedIds.isEmpty()) return@setOnCheckedStateChangeListener
+            HapticHelper.tap(group, vm.preferences.value.hapticsEnabled)
+            val gesture = when (checkedIds.first()) {
+                R.id.chipControlGestureDoubleTap -> ControlPanelGesture.DOUBLE_TAP_EMPTY
+                R.id.chipControlGestureDisabled -> ControlPanelGesture.DISABLED
+                else -> ControlPanelGesture.SWIPE_DOWN_EMPTY
+            }
+            vm.setControlPanelGesture(gesture)
+        }
+
+        hb.btnSettingsOpenControlPanel.setOnClickListener { v ->
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            vm.requestOpenControlPanelSheet()
+        }
+
+        hb.btnSettingsAddControlWidget.setOnClickListener { v ->
+            HapticHelper.tap(v, vm.preferences.value.hapticsEnabled)
+            vm.addDesktopWidget(
+                widgetType = com.example.ui.home.DesktopWidgetType.CONTROL_PANEL,
+                preferredPage = 0,
+                overrideSpanX = 4,
+                overrideSpanY = 2
+            )
+            Snackbar.make(v, R.string.settings_control_widget_added, Snackbar.LENGTH_SHORT).show()
         }
 
         hb.chipGroupExecutor.setOnCheckedStateChangeListener { group, checkedIds ->
@@ -813,7 +991,28 @@ class SettingsFragment : Fragment() {
         hb.btnOpenExactAlarms.visibility = if (lastShowExactAlarms) View.VISIBLE else View.GONE
         syncCrashReportsUi(hb)
         syncThemesUi(hb)
+        syncSmartDesktopExcludedUi(hb, viewModel.smartExcludedPackages.value)
+        syncPrivacyUi(hb)
         syncHeaderCounts(hb)
+    }
+
+    private fun syncPrivacyUi(hb: ItemSettingsHeaderBinding) {
+        if (!isAdded) return
+        val hiddenCount = viewModel.hiddenPackages.value.size
+        val lockedFolderCount = viewModel.foldersWithApps.value.count { it.folder.isLocked }
+        hb.btnSettingsPrivateSpace.text = getString(R.string.privacy_private_space_btn, hiddenCount)
+        hb.btnSettingsLockedFolders.text = getString(R.string.privacy_locked_folders_btn, lockedFolderCount)
+    }
+
+    private fun syncSmartDesktopExcludedUi(hb: ItemSettingsHeaderBinding, excluded: Set<String>) {
+        if (!isAdded) return
+        val count = excluded.size
+        hb.btnSmartExcludedApps.text = getString(R.string.smart_desktop_excluded_btn, count)
+        hb.tvSmartExcludedSummary.text = if (count == 0) {
+            getString(R.string.smart_desktop_excluded_summary_empty)
+        } else {
+            getString(R.string.smart_desktop_excluded_summary_count, count)
+        }
     }
 
     private fun syncThemesUi(hb: ItemSettingsHeaderBinding) {
@@ -1566,6 +1765,24 @@ class SettingsFragment : Fragment() {
                 }
 
                 launch {
+                    viewModel.smartExcludedPackages.collect { excluded ->
+                        headerAdapter?.currentBinding?.let { syncSmartDesktopExcludedUi(it, excluded) }
+                    }
+                }
+
+                launch {
+                    viewModel.hiddenPackages.collect {
+                        headerAdapter?.currentBinding?.let { syncPrivacyUi(it) }
+                    }
+                }
+
+                launch {
+                    viewModel.foldersWithApps.collect {
+                        headerAdapter?.currentBinding?.let { syncPrivacyUi(it) }
+                    }
+                }
+
+                launch {
                     app.iconCache.batchReadyPackages.collect { readyPackages ->
                         val b = _binding ?: return@collect
                         suspendListAdapter?.notifyBatchReady(readyPackages, b.rvSettingsUnified)
@@ -1671,6 +1888,12 @@ class SettingsFragment : Fragment() {
         }
         hb.tvTextScaleValue.text = "${(snappedScale * 100f).roundToInt()}%"
 
+        val snappedScrimPct = (((prefs.wallpaperScrimIntensity.coerceIn(0f, 1f) * 20f).roundToInt()) * 5).coerceIn(0, 100)
+        if (kotlin.math.abs(hb.sliderWallpaperScrimIntensity.value - snappedScrimPct.toFloat()) > 0.5f) {
+            hb.sliderWallpaperScrimIntensity.value = snappedScrimPct.toFloat()
+        }
+        hb.tvScrimIntensityValue.text = "$snappedScrimPct%"
+
         when (prefs.desktopColumns) {
             3 -> hb.chipGroupDesktopCols.check(R.id.chipCols3)
             5 -> hb.chipGroupDesktopCols.check(R.id.chipCols5)
@@ -1705,6 +1928,34 @@ class SettingsFragment : Fragment() {
         }
         hb.tvFolderTitleScaleValue.text = "${(snappedFolderScale * 100f).roundToInt()}%"
         hb.switchAllowWidgetOverlap.isChecked = prefs.allowWidgetOverlap
+        hb.switchSmartDesktopEnabled.isChecked = prefs.smartDesktopEnabled
+
+        when (prefs.unlockTimeoutOption) {
+            UnlockTimeoutOption.THIRTY_SECONDS -> hb.chipGroupUnlockTimeout.check(R.id.chipUnlockTimeout30s)
+            UnlockTimeoutOption.UNTIL_SCREEN_OFF -> hb.chipGroupUnlockTimeout.check(R.id.chipUnlockTimeoutScreenOff)
+            UnlockTimeoutOption.TWO_MINUTES -> hb.chipGroupUnlockTimeout.check(R.id.chipUnlockTimeout2m)
+        }
+        when (prefs.privateSpaceGesture) {
+            PrivateSpaceGesture.LONG_PRESS_SEARCH -> hb.chipGroupPrivateGesture.check(R.id.chipGestureLongPressSearch)
+            PrivateSpaceGesture.DISABLED -> hb.chipGroupPrivateGesture.check(R.id.chipGestureDisabled)
+            PrivateSpaceGesture.DOUBLE_TAP_HEADER -> hb.chipGroupPrivateGesture.check(R.id.chipGestureDoubleTap)
+        }
+        hb.switchHideAppLabels.isChecked = prefs.hideAppLabelsEnabled
+        hb.chipHideScopeDesktop.isChecked = prefs.hideLabelsDesktop
+        hb.chipHideScopeDrawer.isChecked = prefs.hideLabelsDrawer
+        hb.chipHideScopeFolders.isChecked = prefs.hideLabelsFolders
+        val scopeEnabled = prefs.hideAppLabelsEnabled && !prefs.quickPrivacyMode
+        hb.chipHideScopeDesktop.isEnabled = scopeEnabled
+        hb.chipHideScopeDrawer.isEnabled = scopeEnabled
+        hb.chipHideScopeFolders.isEnabled = scopeEnabled
+        hb.tvHideLabelsScopeLabel.alpha = if (scopeEnabled) 1f else 0.55f
+        hb.switchQuickPrivacyMode.isChecked = prefs.quickPrivacyMode
+
+        when (prefs.controlPanelGesture) {
+            ControlPanelGesture.DOUBLE_TAP_EMPTY -> hb.chipGroupControlPanelGesture.check(R.id.chipControlGestureDoubleTap)
+            ControlPanelGesture.DISABLED -> hb.chipGroupControlPanelGesture.check(R.id.chipControlGestureDisabled)
+            ControlPanelGesture.SWIPE_DOWN_EMPTY -> hb.chipGroupControlPanelGesture.check(R.id.chipControlGestureSwipeDown)
+        }
 
         when (prefs.executorPreference) {
             ExecutorPreference.AUTO -> hb.chipGroupExecutor.check(R.id.chipExecAuto)

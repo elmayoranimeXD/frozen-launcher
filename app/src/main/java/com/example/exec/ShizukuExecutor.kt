@@ -154,6 +154,72 @@ class ShizukuExecutor(private val context: Context) : CommandExecutor {
         }
     }
 
+    override suspend fun forceStopPackage(packageName: String): CommandResult = withContext(Dispatchers.IO) {
+        val guardError = validateAvailability(packageName)
+        if (guardError != null) return@withContext guardError
+
+        val direct = binderBridge.forceStopPackage(packageName)
+        if (direct.isSuccess) {
+            return@withContext CommandResult.Success(transport = "shizuku_binder")
+        }
+        executeShellUserService("force_stop", packageName)
+    }
+
+    override suspend fun readActiveUserProcessesPss(): CommandResult = withContext(Dispatchers.IO) {
+        if (!isShizukuRunning()) {
+            return@withContext CommandResult.Failure("Shizuku no está en ejecución.", missingPrivilege = true)
+        }
+        if (!hasPermission()) {
+            return@withContext CommandResult.Failure(
+                "Falta permiso de Shizuku. Concédelo desde Ajustes.",
+                missingPrivilege = true
+            )
+        }
+        withTimeoutOrNull(3500L) {
+            executeShellUserService("active_processes", CommandExecutor.INTERNAL_QUERY_TOKEN)
+        } ?: CommandResult.Failure("Tiempo agotado al leer procesos activos en Shizuku.")
+    }
+
+    override suspend fun setComponentEnabled(
+        packageName: String,
+        receiverClass: String,
+        enabled: Boolean
+    ): CommandResult = withContext(Dispatchers.IO) {
+        val guardError = validateAvailability(packageName)
+        if (guardError != null) return@withContext guardError
+
+        val fullClass = if (receiverClass.startsWith(".")) "$packageName$receiverClass" else receiverClass
+        val flattened = "$packageName/$fullClass"
+        if (!CommandExecutor.isValidComponentFlattened(flattened)) {
+            return@withContext CommandResult.Failure("Componente inválido: $flattened")
+        }
+        val direct = binderBridge.setComponentEnabled(packageName, fullClass, enabled = enabled)
+        if (direct.isSuccess) {
+            return@withContext CommandResult.Success(transport = "shizuku_binder")
+        }
+        val action = if (enabled) "enable_component" else "disable_component"
+        executeShellUserService(action, flattened)
+    }
+
+    override suspend fun executeControlAction(
+        action: String,
+        argument: String
+    ): CommandResult = withContext(Dispatchers.IO) {
+        if (!CommandExecutor.isValidControlAction(action, argument)) {
+            return@withContext CommandResult.Failure("Acción de control inválida: $action")
+        }
+        if (!isShizukuRunning()) {
+            return@withContext CommandResult.Failure("Shizuku no está en ejecución.", missingPrivilege = true)
+        }
+        if (!hasPermission()) {
+            return@withContext CommandResult.Failure(
+                "Falta permiso de Shizuku. Concédelo desde Ajustes.",
+                missingPrivilege = true
+            )
+        }
+        executeShellUserService(action, argument)
+    }
+
     override suspend fun readPackagePssKb(packageName: String): Long? = withContext(Dispatchers.IO) {
         if (!CommandExecutor.isValidPackageName(packageName) || !hasPermission()) {
             return@withContext null

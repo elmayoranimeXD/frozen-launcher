@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -21,21 +22,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.example.control.ControlToggleType
 import com.example.crash.CrashReporter
 import com.example.data.db.FolderEntity
+import com.example.data.prefs.ControlPanelGesture
 import com.example.data.prefs.FrostPreferences
+import com.example.data.prefs.LabelHideScope
 import com.example.data.prefs.PerformanceProfile
 import com.example.databinding.ActivityMainBinding
 import com.example.monitor.FramePerformanceMonitor
 import com.example.monitor.SharedWidgetTicker
 import com.example.monitor.SystemTelemetryProvider
 import com.example.monitor.SystemTelemetrySnapshot
+import com.example.privacy.PrivacyAuthenticator
 import com.example.theme.FocalCropHelper
 import com.example.theme.ResolvedFrostTheme
 import com.example.ui.LauncherActionEvent
@@ -46,6 +53,8 @@ import com.example.ui.common.AppActionsController
 import com.example.ui.common.CrashReportUiHelper
 import com.example.ui.common.FolderAddIconsDialogHelper
 import com.example.ui.common.FolderWithApps
+import com.example.ui.control.ControlPanelContentView
+import com.example.ui.control.ControlPanelSheetController
 import com.example.ui.drawer.AppDrawerFragment
 import com.example.ui.effects.NoOpVisualEffectsHook
 import com.example.ui.home.AppBarDialogsHelper
@@ -54,6 +63,7 @@ import com.example.ui.home.DesktopGridPageView
 import com.example.ui.home.DesktopGridSnapshot
 import com.example.ui.home.DesktopTileModel
 import com.example.ui.home.DesktopTileView
+import com.example.ui.home.DesktopWidgetConfig
 import com.example.ui.home.DesktopWidgetType
 import com.example.ui.home.DesktopWidgetView
 import com.example.ui.home.DockThemeStyler
@@ -61,6 +71,8 @@ import com.example.ui.home.DragPayload
 import com.example.ui.home.FolderOverlayController
 import com.example.ui.home.NoteEditorOverlayController
 import com.example.ui.home.SwipeUpHomeLayout
+import com.example.ui.optimization.OptimizationCenterFragment
+import com.example.ui.privacy.PrivateSpaceFragment
 import com.example.ui.settings.SettingsFragment
 import com.example.ui.util.BlurHelper
 import com.example.ui.util.FrostDialogStyler
@@ -79,13 +91,17 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val ACTION_UNSUSPEND_ALL = "com.example.action.UNSUSPEND_ALL"
+        private const val CONTROL_WIDGET_OBSERVER_TOKEN = "control_panel_desktop_widget"
     }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var dragController: DesktopDragController
     private lateinit var folderOverlayController: FolderOverlayController
     private lateinit var noteEditorOverlayController: NoteEditorOverlayController
+    private lateinit var controlPanelSheetController: ControlPanelSheetController
     private lateinit var widgetTicker: SharedWidgetTicker
+    private lateinit var privacyAuthenticator: PrivacyAuthenticator
+    private lateinit var widgetControlPanelListener: ControlPanelContentView.Listener
 
     lateinit var actionsController: AppActionsController
         private set
@@ -113,6 +129,8 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        privacyAuthenticator = PrivacyAuthenticator(this)
+
         actionsController = AppActionsController(
             activity = this,
             snackbarAnchor = binding.mainRoot,
@@ -120,7 +138,7 @@ class MainActivity : AppCompatActivity() {
             onOpenSettings = { viewModel.openSettings() },
             onAppLaunched = {
                 viewModel.closeOpenFolder()
-                viewModel.closeOverlay()
+                viewModel.closeAllOverlays()
             },
             isAppOnDesktop = { pkg -> viewModel.isAppOnDesktop(pkg) },
             onToggleDesktop = { entry, currentlyOnDesktop ->
@@ -139,6 +157,10 @@ class MainActivity : AppCompatActivity() {
                         Snackbar.LENGTH_SHORT
                     ).show()
                 }
+            },
+            isAppHidden = { pkg -> viewModel.isAppHidden(pkg) },
+            onToggleHideApp = { entry, currentlyHidden ->
+                handleToggleHideApp(entry, currentlyHidden)
             }
         )
 
@@ -331,6 +353,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     dragController.isDragging -> dragController.cancelDrag()
+                    controlPanelSheetController.isVisible -> controlPanelSheetController.close()
                     noteEditorOverlayController.isVisible -> noteEditorOverlayController.close()
                     activeResizeWidgetId != null -> exitWidgetResizeMode()
                     folderOverlayController.isVisible || viewModel.openFolder.value != null ->
@@ -360,11 +383,20 @@ class MainActivity : AppCompatActivity() {
                 top = sysBars.top + dp(10),
                 bottom = overlayBottom + dp(10)
             )
+            val sheetLp = binding.controlPanelOverlay.controlPanelSheetCard.layoutParams
+                as? android.view.ViewGroup.MarginLayoutParams
+            if (sheetLp != null) {
+                sheetLp.topMargin = sysBars.top + dp(12)
+                sheetLp.bottomMargin = sysBars.bottom + dp(12)
+                binding.controlPanelOverlay.controlPanelSheetCard.layoutParams = sheetLp
+            }
             insets
         }
 
         binding.desktopPager.onPageChanged = { page ->
             binding.pageIndicator.setPages(binding.desktopPager.pageCount, page)
+            refreshSmartDesktopIfVisible()
+            syncControlPanelWidgetObserver()
         }
         binding.desktopPager.pageBinder = { pageView, pageIndex ->
             bindDesktopPage(pageView, pageIndex)
@@ -379,8 +411,81 @@ class MainActivity : AppCompatActivity() {
                 updateTickerVisibility()
             }
         )
+        controlPanelSheetController = ControlPanelSheetController(
+            context = this,
+            binding = binding.controlPanelOverlay,
+            manager = app.controlPanelManager,
+            hapticsEnabledProvider = { currentPrefs.hapticsEnabled },
+            quickPrivacyProvider = { currentPrefs.quickPrivacyMode },
+            onStartSystemIntent = { intent -> startSystemPanelIntent(intent) },
+            onFeedbackMessage = { msg ->
+                Snackbar.make(binding.mainRoot, msg, Snackbar.LENGTH_SHORT).show()
+            },
+            onVisibilityChanged = {
+                updateTickerVisibility()
+            }
+        )
+        widgetControlPanelListener = object : ControlPanelContentView.Listener {
+            override fun onToggleClicked(toggle: ControlToggleType, anchorView: View) {
+                exitWidgetResizeMode()
+                HapticHelper.tap(anchorView, currentPrefs.hapticsEnabled)
+                app.controlPanelManager.toggleControl(
+                    toggle = toggle,
+                    onOpenSystemIntent = { intent -> startSystemPanelIntent(intent) },
+                    onFeedbackMessage = { msg ->
+                        Snackbar.make(binding.mainRoot, msg, Snackbar.LENGTH_SHORT).show()
+                    }
+                )
+            }
+
+            override fun onBrightnessChanged(value: Int, fromFinalRelease: Boolean) {
+                exitWidgetResizeMode()
+                app.controlPanelManager.setBrightness(
+                    value = value,
+                    commitPrivileged = fromFinalRelease,
+                    onNeedWriteSettingsPermission = {
+                        ControlPanelContentView.showWriteSettingsRationaleDialog(this@MainActivity, currentTheme)
+                    }
+                )
+            }
+
+            override fun onVolumeChanged(value: Int) {
+                exitWidgetResizeMode()
+                app.controlPanelManager.setMediaVolume(value)
+            }
+
+            override fun onEnableMediaAccessClicked() {
+                exitWidgetResizeMode()
+                HapticHelper.tap(binding.mainRoot, currentPrefs.hapticsEnabled)
+                ControlPanelContentView.showMediaAccessGuidanceDialog(this@MainActivity, currentTheme)
+            }
+
+            override fun onMediaPreviousClicked() {
+                exitWidgetResizeMode()
+                HapticHelper.tap(binding.mainRoot, currentPrefs.hapticsEnabled)
+                app.controlPanelManager.mediaPrevious()
+            }
+
+            override fun onMediaPlayPauseClicked() {
+                exitWidgetResizeMode()
+                HapticHelper.tap(binding.mainRoot, currentPrefs.hapticsEnabled)
+                app.controlPanelManager.mediaPlayPause()
+            }
+
+            override fun onMediaNextClicked() {
+                exitWidgetResizeMode()
+                HapticHelper.tap(binding.mainRoot, currentPrefs.hapticsEnabled)
+                app.controlPanelManager.mediaNext()
+            }
+        }
+
         widgetTicker = SharedWidgetTicker(this) {
-            refreshSharedTelemetry()
+            if (viewModel.overlayState.value.screen == OverlayScreen.OPTIMIZATION_CENTER) {
+                (supportFragmentManager.findFragmentByTag("optimization_center") as? OptimizationCenterFragment)
+                    ?.onSharedTickerTick()
+            } else {
+                refreshSharedTelemetry()
+            }
         }
 
         currentTheme = viewModel.resolvedTheme.value
@@ -399,6 +504,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.overlayState.value.screen == OverlayScreen.NONE &&
                     !folderOverlayController.isVisible &&
                     !noteEditorOverlayController.isVisible &&
+                    !controlPanelSheetController.isVisible &&
                     !dragController.isDragging
 
             override fun onDrawerDragStarted() {
@@ -413,12 +519,38 @@ class MainActivity : AppCompatActivity() {
                 finishInteractiveDrawerDrag(shouldOpen)
             }
         }
+        binding.homeContent.canBeginSwipeDownControlPanel = { rawX, rawY ->
+            currentPrefs.controlPanelGesture == ControlPanelGesture.SWIPE_DOWN_EMPTY &&
+                viewModel.overlayState.value.screen == OverlayScreen.NONE &&
+                !folderOverlayController.isVisible &&
+                !noteEditorOverlayController.isVisible &&
+                !controlPanelSheetController.isVisible &&
+                !dragController.isDragging &&
+                activeResizeWidgetId == null &&
+                binding.desktopPager.isScreenPointOnEmptyDesktopSpace(rawX, rawY)
+        }
+        binding.homeContent.onSwipeDownControlPanelTriggered = {
+            HapticHelper.tap(binding.mainRoot, currentPrefs.hapticsEnabled)
+            controlPanelSheetController.open()
+        }
 
         binding.homeDockBar.homeDrawerHandle.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
             viewModel.openDrawer(focusSearch = false)
         }
         MotionHelper.attachPressScaleFeedback(binding.homeDockBar.homeDrawerHandle) { currentTheme }
+
+        binding.btnHomePrivacyMode.setOnClickListener {
+            HapticHelper.tap(it, currentPrefs.hapticsEnabled)
+            toggleQuickPrivacyModeWithFeedback()
+        }
+        MotionHelper.attachPressScaleFeedback(binding.btnHomePrivacyMode) { currentTheme }
+
+        binding.tvExecutorBadge.setOnClickListener {
+            HapticHelper.tap(it, currentPrefs.hapticsEnabled)
+            viewModel.openOptimizationCenter(fromSettings = false)
+        }
+        MotionHelper.attachPressScaleFeedback(binding.tvExecutorBadge) { currentTheme }
 
         binding.btnHomeSettings.setOnClickListener {
             HapticHelper.tap(it, currentPrefs.hapticsEnabled)
@@ -437,6 +569,8 @@ class MainActivity : AppCompatActivity() {
             actionsController.triggerEmergencyUnsuspendAll()
         }
         MotionHelper.attachPressScaleFeedback(binding.btnHomeEmergencyUnsuspend) { currentTheme }
+
+        updateHomeDateFormat()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val wm = getSystemService(WINDOW_SERVICE) as? WindowManager
@@ -470,11 +604,17 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        enforceActivePrivacyLocks()
+        updateHomeDateFormat()
         refreshExecutorBadge()
         updateSafeModeBanner()
         viewModel.themeManager.wallpaperColorResolver.refreshNow()
         updateTickerVisibility()
+        if (controlPanelSheetController.isVisible) {
+            app.controlPanelManager.acquireObserver(ControlPanelSheetController.OBSERVER_TOKEN)
+        }
         widgetTicker.refreshNowIfActive()
+        refreshSmartDesktopIfVisible()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -489,17 +629,23 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         FramePerformanceMonitor.stop(window)
         widgetTicker.onStop()
+        app.controlPanelManager.releaseObserver(CONTROL_WIDGET_OBSERVER_TOKEN)
+        app.controlPanelManager.releaseObserver(ControlPanelSheetController.OBSERVER_TOKEN)
+        app.smartDesktopManager.flushPendingWritesAsync()
         actionsController.cancelLaunchAnimation()
         super.onStop()
     }
 
     override fun onDestroy() {
+        privacyAuthenticator.cancelActive()
         widgetTicker.onStop()
         NoOpVisualEffectsHook.onDetach()
         dragController.cancelDrag()
         binding.mainRoot.dragTouchInterceptor = null
         binding.mainRoot.isDragActiveProvider = null
         binding.homeContent.drawerDragCallback = null
+        binding.homeContent.canBeginSwipeDownControlPanel = null
+        binding.homeContent.onSwipeDownControlPanelTriggered = null
         binding.homeContent.isDragInProgressProvider = null
         binding.homeContent.foldersRecyclerView = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -508,6 +654,8 @@ class MainActivity : AppCompatActivity() {
         }
         binding.desktopPager.clearPool()
         folderOverlayController.release()
+        controlPanelSheetController.release()
+        app.controlPanelManager.releaseAllObservers()
         actionsController.dismissPopups()
         super.onDestroy()
     }
@@ -522,10 +670,11 @@ class MainActivity : AppCompatActivity() {
             resetInteractiveHomeTransforms()
             dragController.cancelDrag()
             exitWidgetResizeMode()
+            controlPanelSheetController.close()
             noteEditorOverlayController.close()
             viewModel.closeOpenFolder()
             actionsController.dismissPopups()
-            viewModel.closeOverlay()
+            viewModel.closeAllOverlays()
             binding.desktopPager.snapToPage(0, smooth = false)
         }
     }
@@ -544,11 +693,18 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     viewModel.preferences.collect { prefs ->
                         val scaleChanged = currentPrefs.folderTitleTextScale != prefs.folderTitleTextScale
+                        val privacyVisualChanged = currentPrefs.hideAppLabelsEnabled != prefs.hideAppLabelsEnabled ||
+                            currentPrefs.hideLabelsDesktop != prefs.hideLabelsDesktop ||
+                            currentPrefs.hideLabelsFolders != prefs.hideLabelsFolders ||
+                            currentPrefs.quickPrivacyMode != prefs.quickPrivacyMode
                         val freedChanged = currentPrefs.dailyFreedRamDate != prefs.dailyFreedRamDate ||
                             currentPrefs.dailyFreedRamKb != prefs.dailyFreedRamKb
                         currentPrefs = prefs
                         folderOverlayController.updateGlobalFolderTitleScale(prefs.folderTitleTextScale)
-                        if (scaleChanged) {
+                        folderOverlayController.updateHideLabels(prefs.shouldHideLabels(LabelHideScope.FOLDERS))
+                        controlPanelSheetController.updateQuickPrivacy(prefs.quickPrivacyMode)
+                        applyPrivacyModeButtonVisual()
+                        if (scaleChanged || privacyVisualChanged) {
                             binding.desktopPager.refreshVisiblePages()
                         }
                         if (freedChanged) {
@@ -559,10 +715,22 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 launch {
+                    app.privacyManager.lockEvents.collect {
+                        if (viewModel.overlayState.value.screen == OverlayScreen.PRIVATE_SPACE) {
+                            viewModel.closeOverlay()
+                        }
+                        if (viewModel.openFolder.value?.folder?.isLocked == true) {
+                            viewModel.closeOpenFolder()
+                        }
+                    }
+                }
+
+                launch {
                     viewModel.resolvedTheme.collect { theme ->
                         currentTheme = theme
                         applyResolvedThemeToHome(theme)
                         folderOverlayController.updateTheme(theme)
+                        controlPanelSheetController.updateTheme(theme)
                         actionsController.updateTheme(theme)
                         app.iconCache.updatePlaceholderCornerRadiusDp(theme.iconCornerRadiusDp)
                         binding.desktopPager.refreshVisiblePages()
@@ -612,6 +780,38 @@ class MainActivity : AppCompatActivity() {
                         binding.pageIndicator.setPages(pageCount, binding.desktopPager.currentPage)
                         binding.tvHomeEmpty.visibility =
                             if (snapshot.allTiles.isEmpty()) View.VISIBLE else View.GONE
+                        refreshSmartDesktopIfVisible()
+                        syncControlPanelWidgetObserver()
+                    }
+                }
+
+                launch {
+                    app.controlPanelManager.state.collect { controlState ->
+                        controlPanelSheetController.renderState(controlState)
+                        binding.desktopPager.updateControlPanelState(controlState)
+                    }
+                }
+
+                launch {
+                    viewModel.smartDesktopRevision.collect {
+                        refreshSmartDesktopIfVisible()
+                    }
+                }
+
+                launch {
+                    viewModel.smartDesktopSnapshot.collect { smartSnap ->
+                        val appsByPkg = viewModel.visibleApps.value.associateBy { it.packageName }
+                        binding.desktopPager.updateSmartDesktop(
+                            snapshot = smartSnap,
+                            iconCache = app.iconCache,
+                            appsByPkg = appsByPkg
+                        )
+                    }
+                }
+
+                launch {
+                    viewModel.hiddenPackages.collect { hidden ->
+                        binding.desktopPager.updatePrivateSpaceCount(hidden.size)
                     }
                 }
 
@@ -653,7 +853,7 @@ class MainActivity : AppCompatActivity() {
 
                 launch {
                     app.iconCache.batchReadyPackages.collect { readyPackages ->
-                        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+                        val appsByPkg = viewModel.visibleApps.value.associateBy { it.packageName }
                         binding.desktopPager.notifyIconsReady(
                             readyPackages = readyPackages,
                             iconCache = app.iconCache,
@@ -687,15 +887,31 @@ class MainActivity : AppCompatActivity() {
         pageView.onEmptySpaceLongPress = { pIdx, col, row ->
             if (!dragController.isDragging &&
                 !folderOverlayController.isVisible &&
-                !noteEditorOverlayController.isVisible
+                !noteEditorOverlayController.isVisible &&
+                !controlPanelSheetController.isVisible
             ) {
                 HapticHelper.longPress(pageView, currentPrefs.hapticsEnabled)
                 exitWidgetResizeMode()
                 showWidgetsPickerDialog(pIdx, col, row)
             }
         }
+        pageView.onEmptySpaceDoubleTap = {
+            if (currentPrefs.controlPanelGesture == ControlPanelGesture.DOUBLE_TAP_EMPTY &&
+                viewModel.overlayState.value.screen == OverlayScreen.NONE &&
+                !dragController.isDragging &&
+                !folderOverlayController.isVisible &&
+                !noteEditorOverlayController.isVisible &&
+                !controlPanelSheetController.isVisible &&
+                activeResizeWidgetId == null
+            ) {
+                HapticHelper.tap(pageView, currentPrefs.hapticsEnabled)
+                controlPanelSheetController.open()
+            }
+        }
 
-        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+        val appsByPkg = viewModel.visibleApps.value.associateBy { it.packageName }
+        val hideDesktopLabels = currentPrefs.shouldHideLabels(LabelHideScope.DESKTOP)
+        val quickPrivacy = currentPrefs.quickPrivacyMode
         val tiles = snapshot.pages[pageIndex].orEmpty().sortedBy { it.item.zOrder }
         val density = resources.displayMetrics.density
         tiles.forEachIndexed { zIdx, tile ->
@@ -711,7 +927,8 @@ class MainActivity : AppCompatActivity() {
                         theme = currentTheme,
                         rowsCount = snapshot.rows,
                         globalFolderTitleScale = currentPrefs.folderTitleTextScale,
-                        rowIndex = tile.row
+                        rowIndex = tile.row,
+                        hideLabel = hideDesktopLabels
                     )
                     tileView.setOnClickListener { v ->
                         exitWidgetResizeMode()
@@ -721,12 +938,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             is DesktopTileModel.FolderTile -> {
                                 HapticHelper.tap(v, currentPrefs.hapticsEnabled)
-                                if ((v as? DesktopTileView)?.getIconScreenBounds(folderOriginRect) == true) {
-                                    folderOverlayController.setOpenOriginBounds(folderOriginRect)
-                                } else {
-                                    folderOverlayController.setOpenOriginBounds(null)
-                                }
-                                viewModel.openFolder(tile.folder.id)
+                                openFolderWithPrivacyCheck(tile.folder, v as? DesktopTileView)
                             }
                             is DesktopTileModel.WidgetTile -> Unit
                         }
@@ -757,8 +969,14 @@ class MainActivity : AppCompatActivity() {
                         telemetry = latestTelemetry,
                         resizeModeActive = activeResizeWidgetId == tile.id,
                         iconCache = app.iconCache,
-                        appsByPkg = appsByPkg
+                        appsByPkg = appsByPkg,
+                        smartSnapshot = viewModel.smartDesktopSnapshot.value,
+                        hideAppLabels = hideDesktopLabels,
+                        quickPrivacyMode = quickPrivacy,
+                        privateHiddenCount = viewModel.hiddenPackages.value.size,
+                        controlPanelState = app.controlPanelManager.state.value
                     )
+                    widgetView.onControlPanelListener = widgetControlPanelListener
                     widgetView.onWidgetResizeCommitted = { widgetId, newSpanX, newSpanY ->
                         viewModel.resizeDesktopWidget(widgetId, newSpanX, newSpanY)
                     }
@@ -787,13 +1005,31 @@ class MainActivity : AppCompatActivity() {
                                     initialMarkdown = tile.config.notesMarkdown
                                 )
                             }
-                            DesktopWidgetType.PERFORMANCE -> refreshSharedTelemetry()
+                            DesktopWidgetType.PERFORMANCE -> {
+                                refreshSharedTelemetry()
+                                viewModel.openOptimizationCenter(fromSettings = false)
+                            }
                             DesktopWidgetType.APP_BAR -> {
                                 if (tile.config.appBarPackages.isEmpty()) {
                                     showAppBarAddAppsDialog(tile)
                                 } else {
                                     showAppBarManageDialog(tile)
                                 }
+                            }
+                            DesktopWidgetType.RECENT_APPS,
+                            DesktopWidgetType.MOST_USED_APPS,
+                            DesktopWidgetType.SUGGESTED_APPS -> {
+                                if (!currentPrefs.smartDesktopEnabled) {
+                                    viewModel.openSettings()
+                                } else {
+                                    showWidgetContextMenu(tile)
+                                }
+                            }
+                            DesktopWidgetType.PRIVATE_SPACE -> {
+                                viewModel.requestOpenPrivateSpace(fromSettings = false)
+                            }
+                            DesktopWidgetType.CONTROL_PANEL -> {
+                                // Los mosaicos, deslizadores y tarjeta multimedia manejan sus propios toques.
                             }
                         }
                     }
@@ -821,7 +1057,14 @@ class MainActivity : AppCompatActivity() {
             "Notas (Markdown 2×2) — Texto local con formato",
             "Notas ancho (Markdown 4×2) — Panel amplio",
             "Rendimiento (2×2) — Batería mA, RAM libre y liberada hoy",
-            "Barra de apps (4×1) — Accesos rápidos en cristal líquido azul"
+            "Barra de apps (4×1) — Accesos rápidos en cristal líquido azul",
+            "Recientes (4×1) — Últimas apps abiertas sin duplicados",
+            "Más usadas (4×1) — Tus apps más abiertas (7 o 30 días)",
+            "Sugeridas ahora (4×1) — Según franja horaria y día",
+            getString(R.string.widget_private_picker_drawer),
+            getString(R.string.widget_private_picker_shortcut),
+            getString(R.string.widget_control_picker_default),
+            getString(R.string.widget_control_picker_tall)
         )
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.desktop_menu_widgets)
@@ -832,6 +1075,13 @@ class MainActivity : AppCompatActivity() {
                     2 -> viewModel.addDesktopWidget(DesktopWidgetType.NOTES, pageIndex, col, row, 4, 2)
                     3 -> viewModel.addDesktopWidget(DesktopWidgetType.PERFORMANCE, pageIndex, col, row, 2, 2)
                     4 -> viewModel.addDesktopWidget(DesktopWidgetType.APP_BAR, pageIndex, col, row, 4, 1)
+                    5 -> viewModel.addDesktopWidget(DesktopWidgetType.RECENT_APPS, pageIndex, col, row, 4, 1)
+                    6 -> viewModel.addDesktopWidget(DesktopWidgetType.MOST_USED_APPS, pageIndex, col, row, 4, 1)
+                    7 -> viewModel.addDesktopWidget(DesktopWidgetType.SUGGESTED_APPS, pageIndex, col, row, 4, 1)
+                    8 -> viewModel.addDesktopWidget(DesktopWidgetType.PRIVATE_SPACE, pageIndex, col, row, 2, 1)
+                    9 -> viewModel.addDesktopWidget(DesktopWidgetType.PRIVATE_SPACE, pageIndex, col, row, 1, 1)
+                    10 -> viewModel.addDesktopWidget(DesktopWidgetType.CONTROL_PANEL, pageIndex, col, row, 4, 2)
+                    11 -> viewModel.addDesktopWidget(DesktopWidgetType.CONTROL_PANEL, pageIndex, col, row, 4, 3)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -872,6 +1122,81 @@ class MainActivity : AppCompatActivity() {
                 options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
                 actions.add { enterWidgetResizeMode(tile.id) }
             }
+            DesktopWidgetType.RECENT_APPS,
+            DesktopWidgetType.MOST_USED_APPS,
+            DesktopWidgetType.SUGGESTED_APPS -> {
+                options.add(getString(R.string.widget_smart_menu_count, tile.config.smartAppCount))
+                actions.add { promptSmartWidgetAppCount(tile) }
+                if (tile.widgetType == DesktopWidgetType.MOST_USED_APPS) {
+                    options.add(getString(R.string.widget_smart_menu_period, tile.config.mostUsedPeriodDays))
+                    actions.add { promptSmartWidgetPeriod(tile) }
+                }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
+                options.add("Tamaño 4×1")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 1) }
+                options.add("Tamaño 4×2")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 2) }
+            }
+            DesktopWidgetType.PRIVATE_SPACE -> {
+                options.add(getString(R.string.widget_private_menu_open))
+                actions.add { viewModel.requestOpenPrivateSpace(fromSettings = false) }
+                options.add(getString(R.string.widget_private_menu_rename))
+                actions.add { promptEditPrivateWidgetLabel(tile) }
+                options.add(
+                    getString(
+                        if (tile.config.privateSpaceShowCount) {
+                            R.string.widget_private_menu_hide_count
+                        } else {
+                            R.string.widget_private_menu_show_count
+                        }
+                    )
+                )
+                actions.add {
+                    viewModel.updatePrivateSpaceWidgetConfig(
+                        widgetId = tile.id,
+                        label = tile.config.privateSpaceLabel,
+                        showCount = !tile.config.privateSpaceShowCount
+                    )
+                }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
+                options.add("Tamaño 1×1 (Acceso directo)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 1, 1) }
+                options.add("Tamaño 2×1 (Cajón compacto)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 2, 1) }
+                options.add("Tamaño 4×1 (Barra cajón)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 1) }
+                options.add("Tamaño 2×2 (Panel)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 2, 2) }
+            }
+            DesktopWidgetType.CONTROL_PANEL -> {
+                options.add(getString(R.string.widget_control_menu_open_sheet))
+                actions.add { controlPanelSheetController.open() }
+                options.add(
+                    getString(
+                        if (tile.config.controlShowMediaCard) {
+                            R.string.widget_control_menu_hide_media
+                        } else {
+                            R.string.widget_control_menu_show_media
+                        }
+                    )
+                )
+                actions.add {
+                    viewModel.updateControlPanelWidgetConfig(
+                        widgetId = tile.id,
+                        showMediaCard = !tile.config.controlShowMediaCard
+                    )
+                }
+                options.add("Redimensionar en escritorio (${tile.spanX}×${tile.spanY})")
+                actions.add { enterWidgetResizeMode(tile.id) }
+                options.add("Tamaño 4×2 (Compacto)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 2) }
+                options.add("Tamaño 4×3 (Con música)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 3) }
+                options.add("Tamaño 4×4 (Amplio)")
+                actions.add { viewModel.resizeDesktopWidget(tile.id, 4, 4) }
+            }
         }
         if (currentPrefs.allowWidgetOverlap) {
             options.add(getString(R.string.widget_bring_to_front))
@@ -887,6 +1212,11 @@ class MainActivity : AppCompatActivity() {
             DesktopWidgetType.NOTES -> "Widget Notas (Markdown)"
             DesktopWidgetType.PERFORMANCE -> "Widget Rendimiento"
             DesktopWidgetType.APP_BAR -> "Widget Barra de apps"
+            DesktopWidgetType.RECENT_APPS -> "Widget Recientes"
+            DesktopWidgetType.MOST_USED_APPS -> "Widget Más usadas"
+            DesktopWidgetType.SUGGESTED_APPS -> "Widget Sugeridas ahora"
+            DesktopWidgetType.PRIVATE_SPACE -> getString(R.string.widget_private_menu_title)
+            DesktopWidgetType.CONTROL_PANEL -> getString(R.string.widget_control_menu_title)
         }
         MaterialAlertDialogBuilder(this)
             .setTitle(title)
@@ -897,11 +1227,47 @@ class MainActivity : AppCompatActivity() {
             .showFrostThemed(currentTheme)
     }
 
+    private fun promptSmartWidgetAppCount(tile: DesktopTileModel.WidgetTile) {
+        val counts = (DesktopWidgetConfig.MIN_SMART_APP_COUNT..DesktopWidgetConfig.MAX_SMART_APP_COUNT).toList()
+        val labels = counts.map { "$it apps" }.toTypedArray()
+        val checkedIdx = counts.indexOf(tile.config.smartAppCount).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.widget_smart_config_count_title)
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val chosen = counts.getOrElse(which) { DesktopWidgetConfig.DEFAULT_SMART_APP_COUNT }
+                viewModel.updateSmartWidgetConfig(tile.id, chosen, tile.config.mostUsedPeriodDays)
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .showFrostThemed(currentTheme)
+    }
+
+    private fun promptSmartWidgetPeriod(tile: DesktopTileModel.WidgetTile) {
+        val labels = arrayOf(
+            getString(R.string.widget_smart_period_7d),
+            getString(R.string.widget_smart_period_30d)
+        )
+        val checkedIdx = if (tile.config.mostUsedPeriodDays >= DesktopWidgetConfig.MOST_USED_PERIOD_30_DAYS) 1 else 0
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.widget_smart_config_period_title)
+            .setSingleChoiceItems(labels, checkedIdx) { dialog, which ->
+                val period = if (which == 1) {
+                    DesktopWidgetConfig.MOST_USED_PERIOD_30_DAYS
+                } else {
+                    DesktopWidgetConfig.DEFAULT_MOST_USED_PERIOD_DAYS
+                }
+                viewModel.updateSmartWidgetConfig(tile.id, tile.config.smartAppCount, period)
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .showFrostThemed(currentTheme)
+    }
+
     private fun showAppBarAddAppsDialog(tile: DesktopTileModel.WidgetTile) {
         AppBarDialogsHelper.showAddAppsDialog(
             context = this,
             currentPackages = tile.config.appBarPackages,
-            allApps = viewModel.apps.value,
+            allApps = viewModel.visibleApps.value,
             iconCache = app.iconCache,
             theme = currentTheme,
             onPackagesSelected = { updated ->
@@ -911,7 +1277,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAppBarManageDialog(tile: DesktopTileModel.WidgetTile) {
-        val appsByPkg = viewModel.apps.value.associateBy { it.packageName }
+        val appsByPkg = viewModel.visibleApps.value.associateBy { it.packageName }
         AppBarDialogsHelper.showManageAppsDialog(
             context = this,
             currentPackages = tile.config.appBarPackages,
@@ -926,7 +1292,7 @@ class MainActivity : AppCompatActivity() {
                 AppBarDialogsHelper.showAddAppsDialog(
                     context = this,
                     currentPackages = currentSelection,
-                    allApps = viewModel.apps.value,
+                    allApps = viewModel.visibleApps.value,
                     iconCache = app.iconCache,
                     theme = currentTheme,
                     onPackagesSelected = { updated ->
@@ -954,6 +1320,32 @@ class MainActivity : AppCompatActivity() {
             .setView(container)
             .setPositiveButton(R.string.save) { _, _ ->
                 viewModel.updateWidgetClockPhrase(tile.id, input.text.toString())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .showFrostThemed(currentTheme)
+    }
+
+    private fun promptEditPrivateWidgetLabel(tile: DesktopTileModel.WidgetTile) {
+        val input = EditText(this).apply {
+            setText(tile.config.privateSpaceLabel)
+            setSelection(text?.length ?: 0)
+            hint = getString(R.string.widget_private_rename_hint)
+            setSingleLine()
+            FrostDialogStyler.styleEditText(this, currentTheme)
+        }
+        val container = LinearLayout(this).apply {
+            setPadding(48, 20, 48, 8)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.widget_private_rename_title)
+            .setView(container)
+            .setPositiveButton(R.string.save) { _, _ ->
+                viewModel.updatePrivateSpaceWidgetConfig(
+                    widgetId = tile.id,
+                    label = input.text.toString(),
+                    showCount = tile.config.privateSpaceShowCount
+                )
             }
             .setNegativeButton(R.string.cancel, null)
             .showFrostThemed(currentTheme)
@@ -988,13 +1380,63 @@ class MainActivity : AppCompatActivity() {
     private fun refreshSharedTelemetry() {
         latestTelemetry = captureCurrentTelemetry()
         binding.desktopPager.updateWidgetTelemetry(latestTelemetry)
+        refreshSmartDesktopIfVisible()
+    }
+
+    private fun refreshSmartDesktopIfVisible() {
+        val overlayScreen = viewModel.overlayState.value.screen
+        val sheetVisible = ::controlPanelSheetController.isInitialized && controlPanelSheetController.isVisible
+        val desktopVisible = overlayScreen == OverlayScreen.NONE &&
+            !folderOverlayController.isVisible &&
+            !noteEditorOverlayController.isVisible &&
+            !sheetVisible
+        if (!desktopVisible) return
+        val hasVisibleSmart = binding.desktopPager.hasVisibleSmartWidgetOnCurrentPage()
+        if (hasVisibleSmart) {
+            app.smartDesktopManager.refreshIfNeededAsync(hasVisibleSmartWidget = true)
+        }
+    }
+
+    private fun syncControlPanelWidgetObserver() {
+        val sheetVisible = ::controlPanelSheetController.isInitialized && controlPanelSheetController.isVisible
+        val desktopVisible = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            viewModel.overlayState.value.screen == OverlayScreen.NONE &&
+            !folderOverlayController.isVisible &&
+            !noteEditorOverlayController.isVisible &&
+            !sheetVisible
+        val hasWidget = desktopVisible && binding.desktopPager.hasVisibleControlPanelWidgetOnCurrentPage()
+        if (hasWidget) {
+            app.controlPanelManager.acquireObserver(CONTROL_WIDGET_OBSERVER_TOKEN)
+        } else {
+            app.controlPanelManager.releaseObserver(CONTROL_WIDGET_OBSERVER_TOKEN)
+        }
+    }
+
+    private fun startSystemPanelIntent(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun updateTickerVisibility() {
-        val desktopVisible = viewModel.overlayState.value.screen == OverlayScreen.NONE &&
+        val overlayScreen = viewModel.overlayState.value.screen
+        val sheetVisible = ::controlPanelSheetController.isInitialized && controlPanelSheetController.isVisible
+        val desktopVisible = overlayScreen == OverlayScreen.NONE &&
             !folderOverlayController.isVisible &&
-            !noteEditorOverlayController.isVisible
+            !noteEditorOverlayController.isVisible &&
+            !sheetVisible
+        val optimizationVisible = overlayScreen == OverlayScreen.OPTIMIZATION_CENTER
         widgetTicker.setDesktopVisible(desktopVisible)
+        widgetTicker.setOptimizationCenterVisible(optimizationVisible)
+        if (desktopVisible) {
+            refreshSmartDesktopIfVisible()
+        }
+        syncControlPanelWidgetObserver()
     }
 
     private fun showFolderContextMenu(tile: DesktopTileModel.FolderTile) {
@@ -1002,8 +1444,14 @@ class MainActivity : AppCompatActivity() {
             tile.folder.minimizedSpanX == 0 -> "Global (${currentPrefs.defaultFolderSpanX}×${currentPrefs.defaultFolderSpanY})"
             else -> "${tile.folder.minimizedSpanX}×${tile.folder.minimizedSpanY}"
         }
-        val options = ArrayList<String>(8).apply {
+        val lockLabel = if (tile.folder.isLocked) {
+            getString(R.string.folder_unlock_action)
+        } else {
+            getString(R.string.folder_lock_action)
+        }
+        val options = ArrayList<String>(9).apply {
             add("Abrir carpeta")
+            add(lockLabel)
             add("Cambiar nombre")
             add("Añadir iconos")
             add("Tamaño en escritorio ($currentSizeLabel)")
@@ -1014,16 +1462,12 @@ class MainActivity : AppCompatActivity() {
             }
             add("Quitar del escritorio")
         }
-        val actions = ArrayList<() -> Unit>(8).apply {
+        val actions = ArrayList<() -> Unit>(9).apply {
             add {
                 val tv = binding.desktopPager.currentVisiblePageView()?.findTileViewById(tile.id)
-                if (tv?.getIconScreenBounds(folderOriginRect) == true) {
-                    folderOverlayController.setOpenOriginBounds(folderOriginRect)
-                } else {
-                    folderOverlayController.setOpenOriginBounds(null)
-                }
-                viewModel.openFolder(tile.folder.id)
+                openFolderWithPrivacyCheck(tile.folder, tv)
             }
+            add { handleToggleFolderLock(tile.folder) }
             add { promptRenameFolder(tile) }
             add { showAddIconsForFolder(FolderWithApps(tile.folder, tile.apps)) }
             add { showMinimizedSpanPicker(tile.folder) }
@@ -1073,12 +1517,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             "${(folder.titleScaleOverride * 100f).roundToInt()}%"
         }
+        val lockStateLabel = if (folder.isLocked) "Bloqueada (candado)" else "Abierta"
 
         val items = arrayOf(
             "Tamaño en escritorio: $minimizedLabel",
             "Tamaño de ventana abierta: $windowLabel",
             "Orden de iconos: $sortLabel",
-            "Escala del nombre: $titleScaleLabel"
+            "Escala del nombre: $titleScaleLabel",
+            "Privacidad: $lockStateLabel"
         )
         MaterialAlertDialogBuilder(this)
             .setTitle("Personalizar '${folder.name}'")
@@ -1088,6 +1534,7 @@ class MainActivity : AppCompatActivity() {
                     1 -> showFloatingWindowPresetPicker(folder)
                     2 -> showFolderSortModePicker(folder)
                     3 -> showFolderTitleScalePicker(folder)
+                    4 -> handleToggleFolderLock(folder)
                 }
             }
             .setNegativeButton(R.string.close, null)
@@ -1216,7 +1663,7 @@ class MainActivity : AppCompatActivity() {
             context = this,
             folderName = folderWithApps.folder.name,
             folderId = folderWithApps.folder.id,
-            allApps = viewModel.apps.value,
+            allApps = viewModel.visibleApps.value,
             folderNamesById = folderNames,
             iconCache = app.iconCache,
             theme = currentTheme,
@@ -1228,12 +1675,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyResolvedThemeToHome(theme: ResolvedFrostTheme) {
         val baseScrimRgb = theme.homeScrimColor and 0x00FFFFFF
-        val baseScrimAlpha = Color.alpha(theme.homeScrimColor).coerceIn(24, 140)
-        val bands = theme.backgroundBandLuminance
-        val stopAlphas = intArrayOf(
-            (baseScrimAlpha + ((bands.top - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152),
-            (baseScrimAlpha + ((bands.middle - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152),
-            (baseScrimAlpha + ((bands.bottom - 0.35f) * 72f).toInt().coerceIn(-12, 42)).coerceIn(24, 152)
+        val stopAlphas = com.example.theme.LuminanceAnalyzer.computeHomeScrimStopAlphas(
+            baseScrimColor = theme.homeScrimColor,
+            bands = theme.backgroundBandLuminance
         )
         binding.homeWallpaperScrim.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
@@ -1252,6 +1696,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.homeClock.typeface = theme.typeface ?: Typeface.DEFAULT_BOLD
         binding.homeDate.typeface = theme.typeface ?: Typeface.DEFAULT
+        updateHomeDateFormat()
 
         DockThemeStyler.applyTheme(binding.homeDockBar, theme)
         BlurHelper.applyGlassSurface(
@@ -1269,6 +1714,14 @@ class MainActivity : AppCompatActivity() {
             alpha = maxOf(theme.dockAlpha, 230).coerceIn(0, 255),
             shadowElevationDp = 12f,
             tier = GlassSurfaceTier.FLOATING
+        )
+        BlurHelper.applyGlassSurface(
+            view = binding.btnHomePrivacyMode,
+            theme = theme,
+            cornerRadiusDp = theme.dockCornerRadiusDp,
+            alpha = theme.dockAlpha,
+            shadowElevationDp = 5f,
+            tier = GlassSurfaceTier.BASE
         )
         BlurHelper.applyGlassSurface(
             view = binding.btnHomeReorganize,
@@ -1293,6 +1746,14 @@ class MainActivity : AppCompatActivity() {
             alpha = theme.dockAlpha,
             shadowElevationDp = 5f,
             tier = GlassSurfaceTier.BASE
+        )
+        BlurHelper.applyGlassSurface(
+            view = binding.tvExecutorBadge,
+            theme = theme,
+            cornerRadiusDp = 12f,
+            alpha = maxOf(theme.dockAlpha, 195).coerceIn(0, 255),
+            shadowElevationDp = 3f,
+            tier = GlassSurfaceTier.FLOATING
         )
         BlurHelper.applyGlassSurface(
             view = binding.safeModeBanner,
@@ -1320,6 +1781,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         val primaryTint = ColorStateList.valueOf(theme.textColor)
+        applyPrivacyModeButtonVisual()
         binding.btnHomeReorganize.imageTintList = primaryTint
         binding.btnHomeEmergencyUnsuspend.imageTintList = primaryTint
         binding.btnHomeSettings.imageTintList = primaryTint
@@ -1341,6 +1803,234 @@ class MainActivity : AppCompatActivity() {
 
         binding.pageIndicator.setColors(theme.accentColor, theme.textColor)
         noteEditorOverlayController.updateTheme(theme)
+        if (::controlPanelSheetController.isInitialized) {
+            controlPanelSheetController.updateTheme(theme)
+        }
+    }
+
+    private fun updateHomeDateFormat() {
+        val compact = resources.configuration.screenWidthDp < 380
+        val fmt = if (compact) "EEE, d MMM" else "EEEE, d MMM"
+        binding.homeDate.format12Hour = fmt
+        binding.homeDate.format24Hour = fmt
+        binding.homeDate.maxLines = 1
+        try {
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                binding.homeDate,
+                10,
+                13,
+                1,
+                TypedValue.COMPLEX_UNIT_SP
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun applyPrivacyModeButtonVisual() {
+        val active = currentPrefs.quickPrivacyMode
+        binding.btnHomePrivacyMode.setImageResource(
+            if (active) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+        )
+        binding.btnHomePrivacyMode.imageTintList = ColorStateList.valueOf(
+            if (active) currentTheme.accentColor else currentTheme.textColor
+        )
+        binding.btnHomePrivacyMode.contentDescription = getString(
+            if (active) R.string.quick_privacy_mode_on else R.string.quick_privacy_mode_toggle
+        )
+        if (active) {
+            BlurHelper.applyThemedSurfaceCard(
+                view = binding.btnHomePrivacyMode,
+                surfaceColor = ColorUtils.blendARGB(
+                    currentTheme.surfaceColor,
+                    currentTheme.accentColor,
+                    if (currentTheme.isDark) 0.28f else 0.18f
+                ),
+                outlineColor = currentTheme.accentColor,
+                cornerRadiusDp = currentTheme.dockCornerRadiusDp,
+                alpha = maxOf(currentTheme.dockAlpha, 215).coerceIn(0, 255),
+                borderWidthDp = 1.25f,
+                isDark = currentTheme.isDark
+            )
+        } else {
+            BlurHelper.applyGlassSurface(
+                view = binding.btnHomePrivacyMode,
+                theme = currentTheme,
+                cornerRadiusDp = currentTheme.dockCornerRadiusDp,
+                alpha = currentTheme.dockAlpha,
+                shadowElevationDp = 5f,
+                tier = GlassSurfaceTier.BASE
+            )
+        }
+    }
+
+    private fun toggleQuickPrivacyModeWithFeedback() {
+        val nowActive = viewModel.toggleQuickPrivacyMode()
+        Snackbar.make(
+            binding.mainRoot,
+            if (nowActive) R.string.quick_privacy_mode_on else R.string.quick_privacy_mode_off,
+            Snackbar.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun enforceActivePrivacyLocks() {
+        if (viewModel.overlayState.value.screen == OverlayScreen.PRIVATE_SPACE &&
+            !app.privacyManager.isPrivateSpaceUnlocked()
+        ) {
+            viewModel.closeOverlay()
+        }
+        val currentOpenFolder = viewModel.openFolder.value?.folder
+        if (currentOpenFolder != null &&
+            currentOpenFolder.isLocked &&
+            !app.privacyManager.isFolderUnlocked(currentOpenFolder.id)
+        ) {
+            viewModel.closeOpenFolder()
+        }
+    }
+
+    private fun openFolderWithPrivacyCheck(folder: FolderEntity, sourceTile: DesktopTileView?) {
+        val openAction = {
+            if (sourceTile?.getIconScreenBounds(folderOriginRect) == true) {
+                folderOverlayController.setOpenOriginBounds(folderOriginRect)
+            } else {
+                folderOverlayController.setOpenOriginBounds(null)
+            }
+            viewModel.openFolder(folder.id)
+        }
+        if (!folder.isLocked || app.privacyManager.isFolderUnlocked(folder.id)) {
+            openAction()
+            return
+        }
+        privacyAuthenticator.authenticate(
+            title = getString(R.string.privacy_auth_folder_title, folder.name),
+            subtitle = getString(R.string.privacy_auth_folder_subtitle),
+            theme = currentTheme,
+            onSuccess = {
+                app.privacyManager.markFolderUnlocked(folder.id, currentPrefs.unlockTimeoutOption)
+                openAction()
+            },
+            onCancelledOrFailed = { msg ->
+                if (!msg.isNullOrBlank()) {
+                    Snackbar.make(binding.mainRoot, msg, Snackbar.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    private fun handleToggleHideApp(
+        entry: com.example.data.db.AppEntryEntity,
+        currentlyHidden: Boolean
+    ) {
+        if (currentlyHidden) {
+            viewModel.unhideApp(entry.packageName)
+            Snackbar.make(
+                binding.mainRoot,
+                getString(R.string.app_unhidden_toast, entry.label),
+                Snackbar.LENGTH_SHORT
+            ).show()
+        } else {
+            if (!privacyAuthenticator.requireDeviceLockOrWarn(currentTheme)) return
+            viewModel.hideApp(entry.packageName)
+            Snackbar.make(
+                binding.mainRoot,
+                getString(R.string.app_hidden_toast, entry.label),
+                Snackbar.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private fun handleToggleFolderLock(folder: FolderEntity) {
+        if (!folder.isLocked) {
+            if (!privacyAuthenticator.requireDeviceLockOrWarn(currentTheme)) return
+            viewModel.setFolderLocked(folder.id, true)
+            Snackbar.make(
+                binding.mainRoot,
+                getString(R.string.folder_locked_toast, folder.name),
+                Snackbar.LENGTH_SHORT
+            ).show()
+        } else {
+            privacyAuthenticator.authenticate(
+                title = getString(R.string.privacy_auth_folder_title, folder.name),
+                subtitle = getString(R.string.privacy_auth_manage_subtitle),
+                theme = currentTheme,
+                onSuccess = {
+                    viewModel.setFolderLocked(folder.id, false)
+                    Snackbar.make(
+                        binding.mainRoot,
+                        getString(R.string.folder_unlocked_toast, folder.name),
+                        Snackbar.LENGTH_SHORT
+                    ).show()
+                }
+            )
+        }
+    }
+
+    private fun openPrivateSpaceWithAuth(fromSettings: Boolean) {
+        if (app.privacyManager.isPrivateSpaceUnlocked()) {
+            viewModel.openPrivateSpace(fromSettings = fromSettings)
+            return
+        }
+        privacyAuthenticator.authenticate(
+            title = getString(R.string.privacy_auth_private_space_title),
+            subtitle = getString(R.string.privacy_auth_private_space_subtitle),
+            theme = currentTheme,
+            onSuccess = {
+                app.privacyManager.markPrivateSpaceUnlocked(currentPrefs.unlockTimeoutOption)
+                viewModel.openPrivateSpace(fromSettings = fromSettings)
+            },
+            onCancelledOrFailed = { msg ->
+                if (!msg.isNullOrBlank()) {
+                    Snackbar.make(binding.mainRoot, msg, Snackbar.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    private fun showManageLockedFoldersDialogWithAuth() {
+        val folders = viewModel.foldersWithApps.value.map { it.folder }
+        if (folders.isEmpty()) {
+            Snackbar.make(binding.mainRoot, R.string.privacy_locked_folders_empty, Snackbar.LENGTH_SHORT).show()
+            return
+        }
+        if (!privacyAuthenticator.requireDeviceLockOrWarn(currentTheme)) return
+
+        val showPicker = {
+            val names = folders.map { "${it.name}${if (it.isLocked) " (bloqueada)" else ""}" }.toTypedArray()
+            val checked = BooleanArray(folders.size) { folders[it].isLocked }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.privacy_locked_folders_dialog_title)
+                .setMultiChoiceItems(names, checked) { _, which, isChecked ->
+                    checked[which] = isChecked
+                }
+                .setPositiveButton(R.string.save) { _, _ ->
+                    folders.forEachIndexed { idx, folder ->
+                        if (folder.isLocked != checked[idx]) {
+                            viewModel.setFolderLocked(folder.id, checked[idx])
+                        }
+                    }
+                    Snackbar.make(
+                        binding.mainRoot,
+                        getString(R.string.privacy_locked_folders_saved, checked.count { it }),
+                        Snackbar.LENGTH_SHORT
+                    ).show()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .showFrostThemed(currentTheme)
+        }
+
+        val anyLocked = folders.any { it.isLocked }
+        if (!anyLocked || app.privacyManager.isPrivateSpaceUnlocked()) {
+            showPicker()
+        } else {
+            privacyAuthenticator.authenticate(
+                title = getString(R.string.privacy_locked_folders_dialog_title),
+                subtitle = getString(R.string.privacy_auth_private_space_subtitle),
+                theme = currentTheme,
+                onSuccess = {
+                    app.privacyManager.markPrivateSpaceUnlocked(currentPrefs.unlockTimeoutOption)
+                    showPicker()
+                }
+            )
+        }
     }
 
     private fun renderThemeBackground(
@@ -1366,6 +2056,8 @@ class MainActivity : AppCompatActivity() {
         val fm = supportFragmentManager
         val existingDrawer = fm.findFragmentByTag("drawer") as? AppDrawerFragment
         val existingSettings = fm.findFragmentByTag("settings")
+        val existingOptimization = fm.findFragmentByTag("optimization_center")
+        val existingPrivateSpace = fm.findFragmentByTag("private_space")
 
         val containerHeight = binding.mainRoot.height.takeIf { it > 0 }?.toFloat()
             ?: resources.displayMetrics.heightPixels.toFloat()
@@ -1378,6 +2070,12 @@ class MainActivity : AppCompatActivity() {
         val tx = fm.beginTransaction()
         if (existingSettings != null) {
             tx.remove(existingSettings)
+        }
+        if (existingOptimization != null) {
+            tx.remove(existingOptimization)
+        }
+        if (existingPrivateSpace != null) {
+            tx.remove(existingPrivateSpace)
         }
         if (existingDrawer == null) {
             tx.add(
@@ -1498,6 +2196,16 @@ class MainActivity : AppCompatActivity() {
                     title = event.title
                 )
             }
+            is LauncherActionEvent.RequestOpenPrivateSpace -> {
+                openPrivateSpaceWithAuth(event.fromSettings)
+            }
+            is LauncherActionEvent.RequestManageLockedFolders -> {
+                showManageLockedFoldersDialogWithAuth()
+            }
+            is LauncherActionEvent.RequestOpenControlPanelSheet -> {
+                viewModel.closeAllOverlays()
+                controlPanelSheetController.open()
+            }
         }
     }
 
@@ -1516,12 +2224,18 @@ class MainActivity : AppCompatActivity() {
         val fm = supportFragmentManager
         val existingDrawer = fm.findFragmentByTag("drawer") as? AppDrawerFragment
         val existingSettings = fm.findFragmentByTag("settings")
+        val existingOptimization = fm.findFragmentByTag("optimization_center")
+        val existingPrivateSpace = fm.findFragmentByTag("private_space")
 
         val useFastAnimations = currentTheme.performanceProfile == PerformanceProfile.LIGHT
 
         when (state.screen) {
             OverlayScreen.NONE -> {
-                if (existingDrawer != null || existingSettings != null) {
+                if (existingDrawer != null ||
+                    existingSettings != null ||
+                    existingOptimization != null ||
+                    existingPrivateSpace != null
+                ) {
                     val tx = fm.beginTransaction()
                     if (!useFastAnimations) {
                         tx.setCustomAnimations(0, R.anim.frost_slide_down_out)
@@ -1532,6 +2246,12 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (existingSettings != null) {
                         tx.remove(existingSettings)
+                    }
+                    if (existingOptimization != null) {
+                        tx.remove(existingOptimization)
+                    }
+                    if (existingPrivateSpace != null) {
+                        tx.remove(existingPrivateSpace)
                     }
                     tx.commitAllowingStateLoss()
                 }
@@ -1547,6 +2267,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (existingSettings != null) {
                     tx.remove(existingSettings)
+                }
+                if (existingOptimization != null) {
+                    tx.remove(existingOptimization)
+                }
+                if (existingPrivateSpace != null) {
+                    tx.remove(existingPrivateSpace)
                 }
                 if (existingDrawer == null) {
                     tx.add(
@@ -1572,6 +2298,12 @@ class MainActivity : AppCompatActivity() {
                     existingDrawer.onDrawerHidden()
                     tx.hide(existingDrawer)
                 }
+                if (existingOptimization != null) {
+                    tx.remove(existingOptimization)
+                }
+                if (existingPrivateSpace != null) {
+                    tx.remove(existingPrivateSpace)
+                }
                 if (existingSettings == null) {
                     tx.add(
                         R.id.overlayContainer,
@@ -1583,12 +2315,68 @@ class MainActivity : AppCompatActivity() {
                 }
                 tx.commitAllowingStateLoss()
             }
+            OverlayScreen.OPTIMIZATION_CENTER -> {
+                binding.overlayContainer.visibility = View.VISIBLE
+                val tx = fm.beginTransaction()
+                if (!useFastAnimations) {
+                    tx.setCustomAnimations(R.anim.frost_slide_up_in, R.anim.frost_fade_out)
+                }
+                if (existingDrawer != null && !existingDrawer.isHidden) {
+                    existingDrawer.onDrawerHidden()
+                    tx.hide(existingDrawer)
+                }
+                if (existingSettings != null && !existingSettings.isHidden) {
+                    tx.hide(existingSettings)
+                }
+                if (existingPrivateSpace != null) {
+                    tx.remove(existingPrivateSpace)
+                }
+                if (existingOptimization == null) {
+                    tx.add(
+                        R.id.overlayContainer,
+                        OptimizationCenterFragment(),
+                        "optimization_center"
+                    )
+                } else if (existingOptimization.isHidden) {
+                    tx.show(existingOptimization)
+                }
+                tx.commitAllowingStateLoss()
+            }
+            OverlayScreen.PRIVATE_SPACE -> {
+                binding.overlayContainer.visibility = View.VISIBLE
+                val tx = fm.beginTransaction()
+                if (!useFastAnimations) {
+                    tx.setCustomAnimations(R.anim.frost_slide_up_in, R.anim.frost_fade_out)
+                }
+                if (existingDrawer != null && !existingDrawer.isHidden) {
+                    existingDrawer.onDrawerHidden()
+                    tx.hide(existingDrawer)
+                }
+                if (existingSettings != null && !existingSettings.isHidden) {
+                    tx.hide(existingSettings)
+                }
+                if (existingOptimization != null) {
+                    tx.remove(existingOptimization)
+                }
+                if (existingPrivateSpace == null) {
+                    tx.add(
+                        R.id.overlayContainer,
+                        PrivateSpaceFragment(),
+                        "private_space"
+                    )
+                } else if (existingPrivateSpace.isHidden) {
+                    tx.show(existingPrivateSpace)
+                }
+                tx.commitAllowingStateLoss()
+            }
         }
     }
 
     private fun applyOverlayVisualBlur(overlayVisible: Boolean, screen: OverlayScreen = renderedOverlay) {
         val alpha = when (screen) {
-            OverlayScreen.SETTINGS -> currentTheme.settingsAlpha
+            OverlayScreen.SETTINGS,
+            OverlayScreen.OPTIMIZATION_CENTER,
+            OverlayScreen.PRIVATE_SPACE -> currentTheme.settingsAlpha
             OverlayScreen.DRAWER, OverlayScreen.NONE -> currentTheme.drawerAlpha
         }
         BlurHelper.applySingleWindowOverlayBlur(

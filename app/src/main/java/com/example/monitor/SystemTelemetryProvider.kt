@@ -6,9 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.StatFs
 import android.text.format.DateFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -56,6 +58,48 @@ data class MemoryTelemetry(
     }
 }
 
+data class StorageTelemetry(
+    val freeBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val freePercent: Int = 0
+) {
+    fun formatFreeSummary(): String {
+        if (totalBytes <= 0L) return "—"
+        return "${formatBytes(freeBytes)} libres"
+    }
+
+    fun formatTotalSummary(): String {
+        if (totalBytes <= 0L) return ""
+        return "/ ${formatBytes(totalBytes)}"
+    }
+
+    companion object {
+        fun formatBytes(bytes: Long): String {
+            if (bytes <= 0L) return "0 MB"
+            val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+            return if (gb >= 1.0) {
+                String.format(Locale.US, "%.1f GB", gb)
+            } else {
+                val mb = (bytes / (1024L * 1024L)).coerceAtLeast(1L)
+                "$mb MB"
+            }
+        }
+    }
+}
+
+data class DailyFreedRamPoint(
+    val dateKey: String,
+    val dayLabel: String,
+    val freedKb: Long,
+    val isToday: Boolean = false
+)
+
+data class ActiveProcessPss(
+    val packageName: String,
+    val pids: List<Int>,
+    val pssKb: Long
+)
+
 data class SystemTelemetrySnapshot(
     val timeText: String = "",
     val dateText: String = "",
@@ -68,13 +112,7 @@ data class SystemTelemetrySnapshot(
     fun formatFreedRamToday(): String {
         if (!hasPrivilegedExecutor) return "—"
         val kb = freedRamTodayKb ?: return "—"
-        if (kb <= 0L) return "0 MB"
-        val mb = kb / 1024.0
-        return if (mb >= 1024.0) {
-            String.format(Locale.US, "%.2f GB", mb / 1024.0)
-        } else {
-            String.format(Locale.US, "%.1f MB", mb)
-        }
+        return SystemTelemetryProvider.formatKb(kb)
     }
 }
 
@@ -83,6 +121,18 @@ object SystemTelemetryProvider {
     private val DATE_KEY_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
     fun todayDateKey(): String = LocalDate.now().format(DATE_KEY_FORMATTER)
+
+    fun formatKb(kb: Long): String {
+        if (kb <= 0L) return "0 MB"
+        val mb = kb / 1024.0
+        return if (mb >= 1024.0) {
+            String.format(Locale.US, "%.2f GB", mb / 1024.0)
+        } else if (mb >= 1.0) {
+            String.format(Locale.US, "%.1f MB", mb)
+        } else {
+            "$kb KB"
+        }
+    }
 
     /**
      * Normaliza la lectura de `BATTERY_PROPERTY_CURRENT_NOW` (microamperios según API,
@@ -145,6 +195,92 @@ object SystemTelemetryProvider {
         return null
     }
 
+    /**
+     * Parsea la salida estructurada `pkg|pid|pssKb` (o `pkg|pssKb`) generada por el servicio
+     * privilegiado (Root/Shizuku), agrupa procesos múltiples del mismo paquete sumando su PSS
+     * y ordena de mayor a menor memoria.
+     */
+    fun parseActiveProcessesOutput(
+        output: String,
+        ignoredPackages: Set<String> = emptySet()
+    ): List<ActiveProcessPss> {
+        if (output.isBlank()) return emptyList()
+        val pssByPkg = LinkedHashMap<String, Long>()
+        val pidsByPkg = LinkedHashMap<String, MutableList<Int>>()
+
+        for (rawLine in output.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val parts = line.split('|')
+            if (parts.size < 2) continue
+            val rawProcName = parts[0].trim()
+            val pkg = rawProcName.substringBefore(':').trim()
+            if (pkg.isEmpty() || !pkg.contains('.') || pkg.startsWith("/")) continue
+            if (ignoredPackages.contains(pkg)) continue
+
+            val pid: Int?
+            val pssKb: Long
+            if (parts.size >= 3) {
+                pid = parts[1].trim().toIntOrNull()
+                pssKb = parts[2].trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            } else {
+                pid = null
+                pssKb = parts[1].trim().toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            }
+
+            pssByPkg[pkg] = (pssByPkg[pkg] ?: 0L) + pssKb
+            if (pid != null && pid > 0) {
+                val list = pidsByPkg.getOrPut(pkg) { ArrayList(2) }
+                if (!list.contains(pid)) list.add(pid)
+            } else {
+                pidsByPkg.getOrPut(pkg) { ArrayList(1) }
+            }
+        }
+
+        return pssByPkg.entries
+            .map { (pkg, totalPss) ->
+                ActiveProcessPss(
+                    packageName = pkg,
+                    pids = pidsByPkg[pkg].orEmpty(),
+                    pssKb = totalPss
+                )
+            }
+            .sortedWith(
+                compareByDescending<ActiveProcessPss> { it.pssKb }
+                    .thenBy { it.packageName }
+            )
+    }
+
+    /**
+     * Alternativa para parsear la sección `Total PSS by process:` de `dumpsys meminfo`
+     * (por ejemplo: `142,350K: com.whatsapp (pid 4120 / activities)`), devolviendo kB por paquete.
+     */
+    fun parseDumpsysMeminfoByProcessOutput(output: String): Map<String, Long> {
+        if (output.isBlank()) return emptyMap()
+        val result = LinkedHashMap<String, Long>()
+        var inProcessSection = false
+        val lineRegex = Regex("""^\s*([\d,]+)\s*[Kk]\s*:\s*([a-zA-Z0-9_.:]+)(?:\s*\(.*)?$""")
+
+        for (rawLine in output.lineSequence()) {
+            val trimmed = rawLine.trim()
+            if (trimmed.startsWith("Total PSS by process:", ignoreCase = true)) {
+                inProcessSection = true
+                continue
+            }
+            if (inProcessSection && (trimmed.isEmpty() || trimmed.startsWith("Total PSS by OOM", ignoreCase = true))) {
+                if (result.isNotEmpty()) break
+                continue
+            }
+            val match = lineRegex.find(rawLine) ?: continue
+            val kb = match.groupValues[1].replace(",", "").toLongOrNull() ?: continue
+            val procName = match.groupValues[2].substringBefore(':').trim()
+            if (procName.contains('.') && !procName.startsWith("/")) {
+                result[procName] = (result[procName] ?: 0L) + kb
+            }
+        }
+        return result
+    }
+
     fun readBatteryTelemetry(context: Context): BatteryTelemetry {
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val intent = try {
@@ -193,6 +329,31 @@ object SystemTelemetryProvider {
         )
     }
 
+    /**
+     * Lee el almacenamiento libre y total del dispositivo usando StatFs sin requerir permisos adicionales.
+     */
+    fun readDeviceStorageStats(context: Context): StorageTelemetry {
+        val path = try {
+            val dataDir = Environment.getDataDirectory()
+            if (dataDir != null && dataDir.exists()) dataDir.absolutePath else context.filesDir.absolutePath
+        } catch (_: Throwable) {
+            context.filesDir.absolutePath
+        }
+        return try {
+            val stat = StatFs(path)
+            val total = stat.totalBytes.coerceAtLeast(1L)
+            val free = stat.availableBytes.coerceIn(0L, total)
+            val freePct = ((free * 100L) / total).toInt().coerceIn(0, 100)
+            StorageTelemetry(
+                freeBytes = free,
+                totalBytes = total,
+                freePercent = freePct
+            )
+        } catch (_: Throwable) {
+            StorageTelemetry()
+        }
+    }
+
     fun captureSnapshot(
         context: Context,
         freedRamTodayKb: Long?,
@@ -215,9 +376,10 @@ object SystemTelemetryProvider {
 }
 
 /**
- * Temporizador único compartido cada 10 s para actualizar los widgets del escritorio.
+ * Temporizador único compartido cada 10 s para actualizar los widgets del escritorio
+ * o la lista de apps activas del Centro de optimización cuando esa pantalla está abierta.
  * Regla estricta de batería: solo se programa y ejecuta mientras la pantalla está encendida
- * (`PowerManager.isInteractive`) y el escritorio principal está visible sin capas superpuestas.
+ * (`PowerManager.isInteractive`) y el escritorio principal o el Centro de optimización está visible.
  */
 class SharedWidgetTicker(
     private val context: Context,
@@ -233,6 +395,8 @@ class SharedWidgetTicker(
     var isActivityStarted: Boolean = false
         private set
     var isDesktopVisible: Boolean = false
+        private set
+    var isOptimizationCenterVisible: Boolean = false
         private set
     var isScreenInteractive: Boolean = true
         private set
@@ -305,6 +469,15 @@ class SharedWidgetTicker(
         evaluateSchedule(triggerImmediate = visible)
     }
 
+    fun setOptimizationCenterVisible(visible: Boolean) {
+        if (isOptimizationCenterVisible == visible) return
+        isOptimizationCenterVisible = visible
+        if (visible) {
+            isScreenInteractive = powerManager?.isInteractive ?: true
+        }
+        evaluateSchedule(triggerImmediate = visible)
+    }
+
     fun setScreenInteractiveForTest(interactive: Boolean) {
         isScreenInteractive = interactive
         evaluateSchedule(triggerImmediate = false)
@@ -320,7 +493,7 @@ class SharedWidgetTicker(
     }
 
     private fun shouldRun(): Boolean =
-        isActivityStarted && isDesktopVisible && isScreenInteractive
+        isActivityStarted && (isDesktopVisible || isOptimizationCenterVisible) && isScreenInteractive
 
     private fun evaluateSchedule(triggerImmediate: Boolean) {
         if (shouldRun()) {

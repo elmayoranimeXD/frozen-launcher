@@ -165,6 +165,9 @@ interface FrostDao {
     @Query("UPDATE folders SET titleScaleOverride = :scale WHERE id = :folderId")
     suspend fun updateFolderTitleScale(folderId: String, scale: Float)
 
+    @Query("UPDATE folders SET isLocked = :locked WHERE id = :folderId")
+    suspend fun updateFolderLocked(folderId: String, locked: Boolean)
+
     @Query("UPDATE app_entries SET folderId = :targetFolderId, isManualFolder = 1 WHERE folderId = :sourceFolderId")
     suspend fun moveAppsBetweenFolders(sourceFolderId: String, targetFolderId: String)
 
@@ -265,5 +268,131 @@ interface FrostDao {
         upsertFrozenApps(frozenApps)
         clearDesktopItems()
         upsertDesktopItems(desktopItems)
+    }
+
+    // Optimization Center v4a: Freed RAM Daily (7 days)
+    @Query("SELECT * FROM freed_ram_daily WHERE dateKey >= :startDateKey ORDER BY dateKey ASC")
+    fun observeFreedRamSince(startDateKey: String): Flow<List<FreedRamDailyEntity>>
+
+    @Query("SELECT * FROM freed_ram_daily WHERE dateKey >= :startDateKey ORDER BY dateKey ASC")
+    suspend fun getFreedRamSinceOnce(startDateKey: String): List<FreedRamDailyEntity>
+
+    @Query("SELECT * FROM freed_ram_daily WHERE dateKey = :dateKey LIMIT 1")
+    suspend fun getFreedRamForDateOnce(dateKey: String): FreedRamDailyEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFreedRamDaily(entry: FreedRamDailyEntity)
+
+    @Transaction
+    suspend fun addFreedRamForDate(dateKey: String, deltaKb: Long, updatedAtMs: Long) {
+        if (dateKey.isBlank() || deltaKb <= 0L) return
+        val existing = getFreedRamForDateOnce(dateKey)
+        val total = ((existing?.freedKb ?: 0L) + deltaKb).coerceAtLeast(0L)
+        upsertFreedRamDaily(
+            FreedRamDailyEntity(
+                dateKey = dateKey,
+                freedKb = total,
+                updatedAtMs = updatedAtMs
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun ensureMinimumFreedRamForDate(dateKey: String, floorKb: Long, updatedAtMs: Long) {
+        if (dateKey.isBlank() || floorKb <= 0L) return
+        val existing = getFreedRamForDateOnce(dateKey)
+        if (existing == null || existing.freedKb < floorKb) {
+            upsertFreedRamDaily(
+                FreedRamDailyEntity(
+                    dateKey = dateKey,
+                    freedKb = floorKb,
+                    updatedAtMs = updatedAtMs
+                )
+            )
+        }
+    }
+
+    // Optimization Center v4a: Disabled BOOT_COMPLETED Receivers
+    @Query("SELECT * FROM disabled_boot_receivers ORDER BY disabledAtMs DESC")
+    fun observeDisabledBootReceivers(): Flow<List<DisabledBootReceiverEntity>>
+
+    @Query("SELECT * FROM disabled_boot_receivers ORDER BY disabledAtMs DESC")
+    suspend fun getDisabledBootReceiversOnce(): List<DisabledBootReceiverEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDisabledBootReceiver(entry: DisabledBootReceiverEntity)
+
+    @Query("DELETE FROM disabled_boot_receivers WHERE componentFlattened = :componentFlattened")
+    suspend fun deleteDisabledBootReceiver(componentFlattened: String)
+
+    @Query("DELETE FROM disabled_boot_receivers WHERE packageName = :packageName")
+    suspend fun deleteDisabledBootReceiversByPackage(packageName: String)
+
+    @Query("DELETE FROM disabled_boot_receivers")
+    suspend fun clearDisabledBootReceivers()
+
+    // Smart Desktop v4b: Local App Launch History & Excluded Apps
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertLaunchEvents(events: List<AppLaunchEventEntity>)
+
+    @Query("SELECT * FROM app_launch_events WHERE timestampMs >= :minTimestampMs ORDER BY timestampMs DESC")
+    suspend fun getLaunchEventsSinceOnce(minTimestampMs: Long): List<AppLaunchEventEntity>
+
+    @Query("SELECT COUNT(*) FROM app_launch_events")
+    suspend fun countLaunchEventsOnce(): Int
+
+    @Query("DELETE FROM app_launch_events WHERE timestampMs < :cutoffMs")
+    suspend fun deleteLaunchEventsOlderThan(cutoffMs: Long): Int
+
+    @Query("DELETE FROM app_launch_events WHERE packageName = :packageName")
+    suspend fun deleteLaunchEventsByPackage(packageName: String)
+
+    @Query("DELETE FROM app_launch_events")
+    suspend fun clearAllLaunchEvents()
+
+    @Query("SELECT packageName FROM smart_desktop_excluded ORDER BY packageName ASC")
+    fun observeSmartExcludedPackages(): Flow<List<String>>
+
+    @Query("SELECT packageName FROM smart_desktop_excluded")
+    suspend fun getSmartExcludedPackagesOnce(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSmartExcludedApps(items: List<SmartDesktopExcludedEntity>)
+
+    @Query("DELETE FROM smart_desktop_excluded WHERE packageName = :packageName")
+    suspend fun deleteSmartExcludedApp(packageName: String)
+
+    @Query("DELETE FROM smart_desktop_excluded")
+    suspend fun clearSmartExcludedApps()
+
+    @Transaction
+    suspend fun replaceSmartExcludedApps(packages: Set<String>, nowMs: Long) {
+        clearSmartExcludedApps()
+        if (packages.isNotEmpty()) {
+            upsertSmartExcludedApps(packages.map { SmartDesktopExcludedEntity(it, nowMs) })
+        }
+        for (pkg in packages) {
+            deleteLaunchEventsByPackage(pkg)
+        }
+    }
+
+    // Privacy v4c: Hidden Apps (Private Space)
+    @Query("SELECT packageName FROM hidden_apps ORDER BY hiddenAtMs DESC")
+    fun observeHiddenPackages(): Flow<List<String>>
+
+    @Query("SELECT packageName FROM hidden_apps")
+    suspend fun getHiddenPackagesOnce(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHiddenApp(item: HiddenAppEntity)
+
+    @Query("DELETE FROM hidden_apps WHERE packageName = :packageName")
+    suspend fun deleteHiddenApp(packageName: String)
+
+    @Transaction
+    suspend fun hideAppAndPurgeHistory(packageName: String, nowMs: Long) {
+        upsertHiddenApp(HiddenAppEntity(packageName = packageName, hiddenAtMs = nowMs))
+        deleteLaunchEventsByPackage(packageName)
+        deleteDesktopItemsByPackage(packageName)
     }
 }

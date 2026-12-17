@@ -16,6 +16,8 @@ import androidx.core.graphics.ColorUtils
 import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.theme.ResolvedFrostTheme
+import com.example.ui.util.GlassCardDrawable
+import com.example.ui.util.GlassSurfaceTier
 import com.example.ui.util.HapticHelper
 import kotlin.math.hypot
 
@@ -331,18 +333,23 @@ class DesktopDragController(
                         ghostIcon.layoutParams = lp
 
                         iconCache.applyIconCornerOutline(ghostIcon, 0f)
-                        val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
-                        val canvas = Canvas(bmp)
-                        FolderPreviewDrawable(
-                            apps = tile.apps,
-                            iconCache = iconCache,
-                            theme = theme,
-                            density = hostView.resources.displayMetrics.density,
-                            spanX = sx,
-                            spanY = sy
-                        ).apply {
-                            setBounds(0, 0, wPx, hPx)
-                            draw(canvas)
+                        val bmp = try {
+                            Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888).also { targetBmp ->
+                                val canvas = Canvas(targetBmp)
+                                FolderPreviewDrawable(
+                                    apps = tile.apps,
+                                    iconCache = iconCache,
+                                    theme = theme,
+                                    density = hostView.resources.displayMetrics.density,
+                                    spanX = sx,
+                                    spanY = sy
+                                ).apply {
+                                    setBounds(0, 0, wPx, hPx)
+                                    draw(canvas)
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            renderFallbackGlassBitmap(wPx, hPx, theme, theme.folderCornerRadiusDp)
                         }
                         ghostSoftwareBitmap = bmp
                         ghostIcon.setImageBitmap(bmp)
@@ -358,8 +365,12 @@ class DesktopDragController(
                         ghostIcon.layoutParams = lp
 
                         iconCache.applyIconCornerOutline(ghostIcon, 0f)
-                        val bmp = (sourceAnchorView as? DesktopWidgetView)?.renderDragGhostBitmap(wPx, hPx)
-                            ?: Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+                        val bmp = try {
+                            (sourceAnchorView as? DesktopWidgetView)?.renderDragGhostBitmap(wPx, hPx)
+                                ?: renderFallbackGlassBitmap(wPx, hPx, theme, theme.widgetCornerRadiusDp)
+                        } catch (_: Throwable) {
+                            renderFallbackGlassBitmap(wPx, hPx, theme, theme.widgetCornerRadiusDp)
+                        }
                         ghostSoftwareBitmap = bmp
                         ghostIcon.setImageBitmap(bmp)
                     }
@@ -386,6 +397,34 @@ class DesktopDragController(
         }
         ghostIcon.visibility = View.VISIBLE
         positionGhost(rawX, rawY)
+    }
+
+    private fun renderFallbackGlassBitmap(
+        widthPx: Int,
+        heightPx: Int,
+        theme: ResolvedFrostTheme,
+        cornerRadiusDp: Float
+    ): Bitmap {
+        val safeW = widthPx.coerceAtLeast(48)
+        val safeH = heightPx.coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val density = hostView.resources.displayMetrics.density
+        val card = GlassCardDrawable(
+            surfaceColor = theme.cardSurfaceColor,
+            alpha = theme.widgetsAlpha.coerceIn(90, 230),
+            cornerRadiusPx = (cornerRadiusDp * density).coerceAtLeast(8f),
+            borderWidthPx = (theme.glassBorderWidthDp * density).coerceAtLeast(1f),
+            borderColor = theme.glassBorderColor,
+            borderHighlightColor = theme.glassBorderHighlightColor,
+            glowStrength = theme.glassGlow,
+            isDark = theme.isDark,
+            tier = GlassSurfaceTier.BASE,
+            glassGrainAlpha = 0f
+        )
+        card.setBounds(0, 0, safeW, safeH)
+        card.draw(canvas)
+        return bmp
     }
 
     private fun positionGhost(rawX: Float, rawY: Float) {

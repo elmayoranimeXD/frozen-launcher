@@ -51,7 +51,9 @@ class AppActionsController(
     private val onOpenSettings: () -> Unit,
     private val onAppLaunched: () -> Unit,
     private val isAppOnDesktop: (String) -> Boolean = { false },
-    private val onToggleDesktop: (AppEntryEntity, Boolean) -> Unit = { _, _ -> }
+    private val onToggleDesktop: (AppEntryEntity, Boolean) -> Unit = { _, _ -> },
+    private val isAppHidden: (String) -> Boolean = { false },
+    private val onToggleHideApp: (AppEntryEntity, Boolean) -> Unit = { _, _ -> }
 ) {
     private val app: FrostLauncherApp get() = activity.application as FrostLauncherApp
 
@@ -248,6 +250,7 @@ class AppActionsController(
             binding.actionAutoSuspendToggle,
             binding.actionBringToFront,
             binding.actionSendToBack,
+            binding.actionHideAppToggle,
             binding.actionAppInfo
         ).forEach { btn ->
             btn.setTextColor(theme.textColor)
@@ -401,6 +404,29 @@ class AppActionsController(
             }
         } else {
             binding.actionSendToBack.visibility = View.GONE
+        }
+
+        val currentlyHidden = isAppHidden(entry.packageName)
+        if (entry.packageName == activity.packageName) {
+            binding.actionHideAppToggle.visibility = View.GONE
+        } else {
+            binding.actionHideAppToggle.visibility = View.VISIBLE
+            binding.actionHideAppToggle.text = if (currentlyHidden) {
+                activity.getString(R.string.menu_unhide_app)
+            } else {
+                activity.getString(R.string.menu_hide_app)
+            }
+            binding.actionHideAppToggle.setOnClickListener {
+                sheet.dismiss()
+                onToggleHideApp(entry, currentlyHidden)
+            }
+        }
+        if (currentlyHidden) {
+            binding.actionToggleDesktop.visibility = View.GONE
+            binding.actionMoveFolder.visibility = View.GONE
+        } else {
+            binding.actionToggleDesktop.visibility = View.VISIBLE
+            binding.actionMoveFolder.visibility = View.VISIBLE
         }
 
         binding.actionAppInfo.setOnClickListener {

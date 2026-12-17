@@ -111,6 +111,62 @@ class DirectPackageBinderBridge(
         }
     }
 
+    fun setComponentEnabled(
+        packageName: String,
+        receiverClass: String,
+        enabled: Boolean,
+        userId: Int = 0
+    ): Result<Unit> {
+        return try {
+            ensureHiddenApiExemptions()
+            val pm = getPackageManagerInterface()
+                ?: return Result.failure(IllegalStateException("IPackageManager no disponible"))
+
+            val fullClass = if (receiverClass.startsWith(".")) "$packageName$receiverClass" else receiverClass
+            val component = android.content.ComponentName(packageName, fullClass)
+            val newState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            val flags = PackageManager.DONT_KILL_APP
+            val callingPkg = callingPackageProvider()
+
+            val fiveArg = try {
+                pm.javaClass.getMethod(
+                    "setComponentEnabledSetting",
+                    android.content.ComponentName::class.java,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    String::class.java
+                )
+            } catch (_: NoSuchMethodException) {
+                null
+            }
+
+            if (fiveArg != null) {
+                fiveArg.invoke(pm, component, newState, flags, userId, callingPkg)
+            } else {
+                val fourArg = pm.javaClass.getMethod(
+                    "setComponentEnabledSetting",
+                    android.content.ComponentName::class.java,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                )
+                fourArg.invoke(pm, component, newState, flags, userId)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            val root = unwrapReflectionThrowable(t)
+            if (root is android.os.DeadObjectException) {
+                resetCache()
+            }
+            Result.failure(root)
+        }
+    }
+
     fun setPackageSuspended(packageName: String, suspended: Boolean, userId: Int = 0): Result<Unit> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return Result.failure(UnsupportedOperationException("API de suspensión requiere Android 9+"))

@@ -7,7 +7,7 @@ Un tema de **Frost Launcher** es un archivo `.zip` que contiene únicamente dato
 ```text
 mi_tema.zip
 ├── theme.json              (obligatorio, <= 128 KB)
-├── background.webp         (opcional, .webp / .png / .jpg, <= 20 MB; optimizada a WebP 1280 px)
+├── background.webp         (opcional, .webp / .png / .jpg, <= 20 MB; optimizada a WebP resolución pantalla)
 └── fonts/
     └── mi_fuente.ttf       (opcional, .ttf / .otf, <= 2 MB)
 ```
@@ -17,7 +17,7 @@ mi_tema.zip
 - **Número máximo de entradas en el ZIP**: `24`.
 - **Rutas permitidas**: rutas relativas seguras (sin `..`, sin `/` inicial, sin `\`).
 - **Extensiones permitidas**: `.json` (solo `theme.json`), `.webp`, `.png`, `.jpg`, `.jpeg`, `.ttf`, `.otf`.
-- **Imágenes de fondo**: archivo `<= 20 MB`, cualquier relación de aspecto hasta `16384 px` por lado y `120 MP`; se inspeccionan dimensiones primero (`inJustDecodeBounds`), se decodifica reducida en segundo plano cumpliendo `<= 4 MB` en RAM y se guarda copia optimizada WebP (`<= 1280 px` en lado mayor, calidad `85`).
+- **Imágenes de fondo**: archivo `<= 20 MB`, cualquier relación de aspecto hasta `16384 px` por lado y `120 MP`; se inspeccionan dimensiones primero (`inJustDecodeBounds`), se decodifica a resolución de pantalla (sin ampliar el origen, techo `2880 px`) en `ARGB_8888` cumpliendo `<= 16 MB` en RAM (subida a `Bitmap.Config.HARDWARE` y filtrado bilineal en pantalla) y se guarda copia diaria WebP (calidad `92`).
 - **Campos desconocidos**: se ignoran generando una advertencia no bloqueante para mantener compatibilidad hacia delante.
 - **Recuperación automática ante fallos**: si un tema está corrupto o provoca un cierre, Frost Launcher revierte automáticamente al tema por defecto y guarda la incidencia en `Android/data/.../logs`.
 
@@ -33,7 +33,7 @@ mi_tema.zip
 | `colors.accent` | `String` | `"wallpaper"` o `#RRGGBB` / `#AARRGGBB` | Color de acento principal. |
 | `colors.surface` | `String` | `"wallpaper"` o hex | Color base de tarjetas, dock y fondos translúcidos. |
 | `colors.text` | `String` | `"wallpaper"` o hex | Color principal de texto e iconos. |
-| `colors.scrim` | `String` | `"wallpaper"` o hex | Color del velo sobre el fondo de pantalla. |
+| `colors.scrim` | `String` | `"wallpaper"` o hex | Color del velo sobre el fondo de pantalla (alfa `0..140`, escalado por *Intensidad del velo*, máx. `+10` adaptativo arriba/abajo). |
 | `colors.folderBorder` *(opcional)* | `String` | `"wallpaper"` o hex | Color del borde de la carpeta flotante y minimizada. |
 | `colors.glassBorder` *(opcional)* | `String` | `"wallpaper"` o hex | Color del borde cristalino con degradado y brillo superior izquierdo. |
 | `colors.appBarTint` *(opcional)* | `String` | `"wallpaper"` o hex | Tinte opcional del widget Barra de apps (liquid glass azul). |

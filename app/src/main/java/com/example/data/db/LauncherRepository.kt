@@ -2,6 +2,11 @@ package com.example.data.db
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import java.util.UUID
 
 class LauncherRepository(private val dao: FrostDao) {
@@ -10,6 +15,8 @@ class LauncherRepository(private val dao: FrostDao) {
     val folders: Flow<List<FolderEntity>> = dao.observeFolders()
     val suspendListApps: Flow<List<AppEntryEntity>> = dao.observeSuspendListApps()
     val desktopItems: Flow<List<DesktopItemEntity>> = dao.observeDesktopItems()
+    val smartExcludedPackages: Flow<Set<String>> = dao.observeSmartExcludedPackages().map { it.toSet() }
+    val hiddenPackages: Flow<Set<String>> = dao.observeHiddenPackages().map { it.toSet() }
 
     /**
      * Unión reactiva de las apps instaladas visibles y las de la tabla frozen_apps,
@@ -781,6 +788,10 @@ class LauncherRepository(private val dao: FrostDao) {
         dao.deleteFrozenApp(packageName)
         dao.deleteOverride(packageName)
         dao.deletePendingSuspend(packageName)
+        dao.deleteDisabledBootReceiversByPackage(packageName)
+        dao.deleteLaunchEventsByPackage(packageName)
+        dao.deleteSmartExcludedApp(packageName)
+        dao.deleteHiddenApp(packageName)
         if (!affectedFolder.isNullOrBlank()) {
             enforceFolderInvariant(affectedFolder)
         }
@@ -1252,6 +1263,120 @@ class LauncherRepository(private val dao: FrostDao) {
         return byPkg.values.sortedWith(
             compareBy<AppEntryEntity> { it.position }.thenBy { it.label.lowercase() }
         )
+    }
+
+    // ==================== CENTRO DE OPTIMIZACIÓN v4a ====================
+
+    suspend fun addDailyFreedRamKb(dateKey: String, deltaKb: Long) {
+        if (dateKey.isBlank() || deltaKb <= 0L) return
+        dao.addFreedRamForDate(dateKey, deltaKb, System.currentTimeMillis())
+    }
+
+    suspend fun ensureTodayFreedRamFloorKb(dateKey: String, floorKb: Long) {
+        if (dateKey.isBlank() || floorKb <= 0L) return
+        dao.ensureMinimumFreedRamForDate(dateKey, floorKb, System.currentTimeMillis())
+    }
+
+    suspend fun getLast7DaysFreedRam(
+        endDate: LocalDate = LocalDate.now()
+    ): List<com.example.monitor.DailyFreedRamPoint> {
+        val fmt = DateTimeFormatter.ISO_LOCAL_DATE
+        val startDate = endDate.minusDays(6L)
+        val rows = dao.getFreedRamSinceOnce(startDate.format(fmt))
+        val byDate = rows.associateBy { it.dateKey }
+        val spanishLocale = Locale("es", "ES")
+        return (0L..6L).map { offset ->
+            val date = startDate.plusDays(offset)
+            val key = date.format(fmt)
+            val dayLabel = date.dayOfWeek
+                .getDisplayName(TextStyle.SHORT, spanishLocale)
+                .replace(".", "")
+                .take(3)
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(spanishLocale) else it.toString() }
+            com.example.monitor.DailyFreedRamPoint(
+                dateKey = key,
+                dayLabel = dayLabel,
+                freedKb = (byDate[key]?.freedKb ?: 0L).coerceAtLeast(0L),
+                isToday = date == endDate
+            )
+        }
+    }
+
+    suspend fun getDisabledBootReceiversOnce(): List<DisabledBootReceiverEntity> =
+        dao.getDisabledBootReceiversOnce()
+
+    suspend fun saveDisabledBootReceiver(
+        componentFlattened: String,
+        packageName: String,
+        receiverClass: String,
+        appLabel: String
+    ) {
+        dao.upsertDisabledBootReceiver(
+            DisabledBootReceiverEntity(
+                componentFlattened = componentFlattened,
+                packageName = packageName,
+                receiverClass = receiverClass,
+                appLabel = appLabel,
+                disabledAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeDisabledBootReceiver(componentFlattened: String) {
+        dao.deleteDisabledBootReceiver(componentFlattened)
+    }
+
+    suspend fun clearDisabledBootReceivers() {
+        dao.clearDisabledBootReceivers()
+    }
+
+    // ==================== ESCRITORIO INTELIGENTE v4b ====================
+
+    suspend fun insertLaunchEventsBatch(events: List<AppLaunchEventEntity>) {
+        if (events.isEmpty()) return
+        dao.insertLaunchEvents(events)
+    }
+
+    suspend fun getLaunchEventsSinceOnce(minTimestampMs: Long): List<AppLaunchEventEntity> =
+        dao.getLaunchEventsSinceOnce(minTimestampMs)
+
+    suspend fun countLaunchEventsOnce(): Int =
+        dao.countLaunchEventsOnce()
+
+    suspend fun pruneLaunchEventsOlderThan(cutoffMs: Long): Int =
+        dao.deleteLaunchEventsOlderThan(cutoffMs)
+
+    suspend fun clearAllLaunchEvents() {
+        dao.clearAllLaunchEvents()
+    }
+
+    suspend fun getSmartExcludedPackagesOnce(): Set<String> =
+        dao.getSmartExcludedPackagesOnce().toSet()
+
+    suspend fun replaceSmartExcludedApps(packages: Set<String>) {
+        dao.replaceSmartExcludedApps(packages, System.currentTimeMillis())
+    }
+
+    // ==================== PRIVACIDAD v4c ====================
+
+    suspend fun getHiddenPackagesOnce(): Set<String> =
+        dao.getHiddenPackagesOnce().toSet()
+
+    suspend fun hideApp(packageName: String, nowMs: Long = System.currentTimeMillis()) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        dao.hideAppAndPurgeHistory(clean, nowMs)
+    }
+
+    suspend fun unhideApp(packageName: String) {
+        val clean = packageName.trim()
+        if (clean.isEmpty()) return
+        dao.deleteHiddenApp(clean)
+    }
+
+    suspend fun setFolderLocked(folderId: String, locked: Boolean) {
+        if (folderId.isBlank()) return
+        dao.updateFolderLocked(folderId, locked)
     }
 }
 

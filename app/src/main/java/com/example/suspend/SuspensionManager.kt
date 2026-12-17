@@ -52,7 +52,8 @@ class SuspensionManager(
     val safetyBlocklist: SafetyBlocklist,
     private val alarmScheduler: ExactAlarmScheduler,
     private val iconCache: AppIconCache,
-    private val packageMonitorProvider: () -> AppPackageMonitor
+    private val packageMonitorProvider: () -> AppPackageMonitor,
+    private val onAppLaunched: ((String) -> Unit)? = null
 ) {
 
     companion object {
@@ -105,7 +106,17 @@ class SuspensionManager(
         val app = repository.getApp(packageName)
         val existingFrozen = repository.getFrozenApp(packageName)
         val prefs = prefsRepo.getSnapshot()
-        if (app?.isSystemApp == true && !prefs.allowSystemAppsInSuspendList) {
+        val resolvedAppInfo = try {
+            pm.getApplicationInfo(packageName, PackageManager.MATCH_DISABLED_COMPONENTS)
+        } catch (_: Throwable) {
+            null
+        }
+        val isSys = app?.isSystemApp ?: existingFrozen?.isSystemApp ?: (
+            resolvedAppInfo != null &&
+                (resolvedAppInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (resolvedAppInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            )
+        if (isSys && !prefs.allowSystemAppsInSuspendList) {
             val msg = "Activa 'Permitir añadir apps de sistema' en Ajustes para congelar/suspender apps del sistema."
             _messages.tryEmit(msg)
             return CommandResult.Failure(msg)
@@ -115,7 +126,12 @@ class SuspensionManager(
         val modeCode = if (effectiveMethod == SuspendCommandMethod.PM_DISABLE) 0 else 1
 
         // 1. Guardar nombre e icono reducido en caché local ANTES de ejecutar el comando
-        val label = app?.label ?: existingFrozen?.label ?: packageName
+        val pmLabel = try {
+            resolvedAppInfo?.let { pm.getApplicationLabel(it).toString() }
+        } catch (_: Throwable) {
+            null
+        }
+        val label = app?.label ?: existingFrozen?.label ?: pmLabel ?: packageName
         val componentName = app?.componentName ?: existingFrozen?.componentName ?: ""
         val savedIconBytes = existingFrozen?.iconPng
             ?: iconCache.exportIconPngBytes(packageName, componentName)
@@ -133,7 +149,7 @@ class SuspensionManager(
             reFreezeRule = app?.suspendModeOverride ?: existingFrozen?.reFreezeRule ?: -1,
             customDelaySeconds = app?.customDelaySeconds ?: existingFrozen?.customDelaySeconds ?: 120,
             keepAliveException = app?.keepAliveException ?: existingFrozen?.keepAliveException ?: false,
-            isSystemApp = app?.isSystemApp ?: existingFrozen?.isSystemApp ?: false,
+            isSystemApp = isSys,
             isCurrentlyFrozen = true,
             frozenAt = System.currentTimeMillis()
         )
@@ -152,10 +168,12 @@ class SuspensionManager(
             is CommandResult.Success -> {
                 CrashReporter.recordAction("Congelar/suspender app ($modeCode): $packageName")
                 if (hasPrivilegedExecutor && preStopPssKb != null && preStopPssKb > 0L) {
+                    val todayKey = com.example.monitor.SystemTelemetryProvider.todayDateKey()
                     prefsRepo.addDailyFreedRamKb(
                         deltaKb = preStopPssKb,
-                        todayDateKey = com.example.monitor.SystemTelemetryProvider.todayDateKey()
+                        todayDateKey = todayKey
                     )
+                    repository.addDailyFreedRamKb(todayKey, preStopPssKb)
                 }
                 repository.updateSuspendedState(packageName, true)
                 repository.updateFrozenState(packageName, true)
@@ -173,6 +191,102 @@ class SuspensionManager(
             }
         }
         return result
+    }
+
+    /**
+     * Congela y detiene (force-stop) una app activa desde el Centro de optimización,
+     * asegurando el cierre completo del proceso incluso si el método configurado es pm suspend.
+     */
+    suspend fun freezeActiveAppNow(packageName: String, knownPssKb: Long = 0L): CommandResult {
+        if (safetyBlocklist.isProtected(packageName)) {
+            val reason = safetyBlocklist.getReason(packageName) ?: "Protegida"
+            return CommandResult.Failure("Bloqueada por seguridad ($reason): $packageName")
+        }
+        val prefs = prefsRepo.getSnapshot()
+        val app = repository.getApp(packageName)
+        val effectiveMethod = resolveEffectiveMethod(app, prefs)
+        val todayKey = com.example.monitor.SystemTelemetryProvider.todayDateKey()
+        val snapBefore = prefsRepo.getSnapshot()
+        val todayBefore = if (snapBefore.dailyFreedRamDate == todayKey) snapBefore.dailyFreedRamKb else 0L
+        val result = suspendAppNow(packageName)
+        if (result is CommandResult.Success) {
+            val executor = executorManager.resolveExecutor()
+            if (effectiveMethod == SuspendCommandMethod.PM_SUSPEND) {
+                executor.forceStopPackage(packageName)
+            }
+            val snapAfter = prefsRepo.getSnapshot()
+            val todayAfter = if (snapAfter.dailyFreedRamDate == todayKey) snapAfter.dailyFreedRamKb else 0L
+            // Si readPackagePssKb puntual expiró o devolvió null, usar el PSS ya medido de la lista activa
+            if (todayAfter == todayBefore && knownPssKb > 0L) {
+                prefsRepo.addDailyFreedRamKb(knownPssKb, todayKey)
+                repository.addDailyFreedRamKb(todayKey, knownPssKb)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Congela de inmediato todas las apps de la lista de congelado que actualmente estén descongeladas.
+     */
+    suspend fun freezeUnfrozenSuspendListAppsNow(): UnsuspendAllResult {
+        val prefs = prefsRepo.getSnapshot()
+        val suspendListApps = repository.getSuspendListAppsOnce()
+        val frozenTable = repository.getFrozenAppsOnce().associateBy { it.packageName }
+        val monitor = packageMonitorProvider()
+
+        val targets = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (app in suspendListApps) {
+            if (!seen.add(app.packageName)) continue
+            if (safetyBlocklist.isProtected(app.packageName)) continue
+            if (app.isSystemApp && !prefs.allowSystemAppsInSuspendList) continue
+            val isFrozenLive = isPackageFrozenLive(monitor, app.packageName, app.isSuspended, frozenTable[app.packageName]?.isCurrentlyFrozen)
+            if (!isFrozenLive) {
+                targets.add(app.packageName)
+            }
+        }
+        for ((pkg, frozen) in frozenTable) {
+            if (!seen.add(pkg)) continue
+            if (safetyBlocklist.isProtected(pkg)) continue
+            if (frozen.isSystemApp && !prefs.allowSystemAppsInSuspendList) continue
+            val isFrozenLive = isPackageFrozenLive(monitor, pkg, frozen.isCurrentlyFrozen, frozen.isCurrentlyFrozen)
+            if (!isFrozenLive) {
+                targets.add(pkg)
+            }
+        }
+
+        if (targets.isEmpty()) {
+            return UnsuspendAllResult(attempted = 0, succeeded = 0)
+        }
+        var okCount = 0
+        var lastError: String? = null
+        for (pkg in targets) {
+            when (val res = suspendAppNow(pkg)) {
+                is CommandResult.Success -> okCount++
+                is CommandResult.Failure -> lastError = res.reason
+            }
+        }
+        monitor.syncAllApps()
+        return UnsuspendAllResult(
+            attempted = targets.size,
+            succeeded = okCount,
+            errorMessage = lastError
+        )
+    }
+
+    private fun isPackageFrozenLive(
+        monitor: AppPackageMonitor,
+        packageName: String,
+        appSuspendedFlag: Boolean,
+        frozenFlag: Boolean?
+    ): Boolean {
+        val info = monitor.getAppInfoOrNull(packageName)
+        if (info != null) {
+            if (!info.enabled) return true
+            if ((info.flags and ApplicationInfo.FLAG_SUSPENDED) != 0) return true
+            return false
+        }
+        return appSuspendedFlag || (frozenFlag == true)
     }
 
     suspend fun unsuspendAppNow(packageName: String): CommandResult {
@@ -321,6 +435,7 @@ class SuspensionManager(
                     }
                 }
                 repository.markAppUsed(packageName)
+                onAppLaunched?.invoke(packageName)
             }
         } else {
             timing.cancel()

@@ -72,6 +72,45 @@ enum class PerformanceProfile(val key: String, val labelEs: String) {
     }
 }
 
+enum class UnlockTimeoutOption(val key: String, val durationMs: Long, val labelEs: String) {
+    THIRTY_SECONDS("30s", 30_000L, "30 s"),
+    TWO_MINUTES("2m", 120_000L, "2 min"),
+    UNTIL_SCREEN_OFF("screen_off", -1L, "Hasta apagar pantalla");
+
+    companion object {
+        fun fromKey(key: String?): UnlockTimeoutOption =
+            entries.firstOrNull { it.key == key } ?: THIRTY_SECONDS
+    }
+}
+
+enum class PrivateSpaceGesture(val key: String, val labelEs: String) {
+    DOUBLE_TAP_HEADER("double_tap_header", "Doble toque cabecera"),
+    LONG_PRESS_SEARCH("long_press_search", "Mantener búsqueda"),
+    DISABLED("disabled", "Desactivado");
+
+    companion object {
+        fun fromKey(key: String?): PrivateSpaceGesture =
+            entries.firstOrNull { it.key == key } ?: DOUBLE_TAP_HEADER
+    }
+}
+
+enum class ControlPanelGesture(val key: String, val labelEs: String) {
+    SWIPE_DOWN_EMPTY("swipe_down_empty", "Deslizar abajo en espacio vacío"),
+    DOUBLE_TAP_EMPTY("double_tap_empty", "Doble toque en espacio vacío"),
+    DISABLED("disabled", "Desactivado");
+
+    companion object {
+        fun fromKey(key: String?): ControlPanelGesture =
+            entries.firstOrNull { it.key == key } ?: SWIPE_DOWN_EMPTY
+    }
+}
+
+enum class LabelHideScope {
+    DESKTOP,
+    DRAWER,
+    FOLDERS
+}
+
 data class FrostPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val blurEnabled: Boolean = true,
@@ -93,6 +132,30 @@ data class FrostPreferences(
     val defaultFolderSpanY: Int = 1,
     val folderTitleTextScale: Float = 1.0f,
     val allowWidgetOverlap: Boolean = false,
+    val wallpaperScrimIntensity: Float = DEFAULT_WALLPAPER_SCRIM_INTENSITY,
     val dailyFreedRamDate: String = "",
-    val dailyFreedRamKb: Long = 0L
-)
+    val dailyFreedRamKb: Long = 0L,
+    val smartDesktopEnabled: Boolean = true,
+    val unlockTimeoutOption: UnlockTimeoutOption = UnlockTimeoutOption.THIRTY_SECONDS,
+    val privateSpaceGesture: PrivateSpaceGesture = PrivateSpaceGesture.DOUBLE_TAP_HEADER,
+    val controlPanelGesture: ControlPanelGesture = ControlPanelGesture.SWIPE_DOWN_EMPTY,
+    val hideAppLabelsEnabled: Boolean = false,
+    val hideLabelsDesktop: Boolean = true,
+    val hideLabelsDrawer: Boolean = true,
+    val hideLabelsFolders: Boolean = true,
+    val quickPrivacyMode: Boolean = false
+) {
+    fun shouldHideLabels(scope: LabelHideScope): Boolean {
+        if (quickPrivacyMode) return true
+        if (!hideAppLabelsEnabled) return false
+        return when (scope) {
+            LabelHideScope.DESKTOP -> hideLabelsDesktop
+            LabelHideScope.DRAWER -> hideLabelsDrawer
+            LabelHideScope.FOLDERS -> hideLabelsFolders
+        }
+    }
+
+    companion object {
+        const val DEFAULT_WALLPAPER_SCRIM_INTENSITY = 0.25f
+    }
+}

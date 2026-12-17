@@ -29,7 +29,9 @@ class FolderPreviewDrawable(
     private val theme: ResolvedFrostTheme,
     private val density: Float,
     private val spanX: Int = 1,
-    private val spanY: Int = 1
+    private val spanY: Int = 1,
+    val isLocked: Boolean = false,
+    private val lockDrawable: Drawable? = null
 ) : Drawable() {
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -115,6 +117,11 @@ class FolderPreviewDrawable(
             canvas.drawRoundRect(outerRect, cornerPx, cornerPx, borderPaint)
         }
 
+        if (isLocked) {
+            drawLockedPadlock(canvas, b, w, h)
+            return
+        }
+
         val gridCols: Int
         val gridRows: Int
         when {
@@ -170,18 +177,35 @@ class FolderPreviewDrawable(
             slotRect.set(left, top, left + cellSize, top + cellSize)
 
             val alpha = if (app.isSuspended) 138 else 255
-            val bmp = iconCache.getPreloaded(app.packageName)
-            if (bmp != null &&
-                !bmp.isRecycled &&
-                (canvas.isHardwareAccelerated || bmp.config != Bitmap.Config.HARDWARE)
-            ) {
-                bitmapPaint.alpha = alpha
-                val saveCount = canvas.save()
-                clipPath.reset()
-                clipPath.addRoundRect(slotRect, miniCorner, miniCorner, Path.Direction.CW)
-                canvas.clipPath(clipPath)
-                canvas.drawBitmap(bmp, null, slotRect, bitmapPaint)
-                canvas.restoreToCount(saveCount)
+            val preloaded = iconCache.getPreloaded(app.packageName)
+            var tempCopy: Bitmap? = null
+            val drawBmp: Bitmap? = when {
+                preloaded == null || preloaded.isRecycled -> null
+                canvas.isHardwareAccelerated || preloaded.config != Bitmap.Config.HARDWARE -> preloaded
+                else -> {
+                    val pair = iconCache.obtainSoftwareBitmapForCanvas(app.packageName)
+                    if (pair != null) {
+                        if (pair.second) tempCopy = pair.first
+                        pair.first
+                    } else {
+                        null
+                    }
+                }
+            }
+            if (drawBmp != null && !drawBmp.isRecycled) {
+                try {
+                    bitmapPaint.alpha = alpha
+                    val saveCount = canvas.save()
+                    clipPath.reset()
+                    clipPath.addRoundRect(slotRect, miniCorner, miniCorner, Path.Direction.CW)
+                    canvas.clipPath(clipPath)
+                    canvas.drawBitmap(drawBmp, null, slotRect, bitmapPaint)
+                    canvas.restoreToCount(saveCount)
+                } finally {
+                    if (tempCopy != null && !tempCopy.isRecycled) {
+                        tempCopy.recycle()
+                    }
+                }
             } else {
                 miniBgPaint.color = ColorUtils.setAlphaComponent(
                     iconCache.getDominantColor(app.packageName),
@@ -189,6 +213,23 @@ class FolderPreviewDrawable(
                 )
                 canvas.drawRoundRect(slotRect, miniCorner, miniCorner, miniBgPaint)
             }
+        }
+    }
+
+    private fun drawLockedPadlock(canvas: Canvas, b: Rect, w: Float, h: Float) {
+        val iconSide = (minOf(w, h) * 0.44f).toInt().coerceAtLeast((16f * density).toInt())
+        val left = b.left + ((w - iconSide) * 0.5f).toInt()
+        val top = b.top + ((h - iconSide) * 0.5f).toInt()
+
+        val circleRadius = iconSide * 0.72f
+        miniBgPaint.color = ColorUtils.setAlphaComponent(theme.accentColor, if (theme.isDark) 52 else 40)
+        canvas.drawCircle(b.exactCenterX(), b.exactCenterY(), circleRadius.coerceAtMost(minOf(w, h) * 0.36f), miniBgPaint)
+
+        val d = lockDrawable?.mutate()
+        if (d != null) {
+            d.setTint(theme.accentColor)
+            d.setBounds(left, top, left + iconSide, top + iconSide)
+            d.draw(canvas)
         }
     }
 

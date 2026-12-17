@@ -13,6 +13,9 @@ import com.example.data.prefs.ThemeMode
 import com.example.exec.CommandExecutorManager
 import com.example.exec.DirectPackageBinderBridge
 import com.example.monitor.AppPackageMonitor
+import com.example.monitor.BootReceiverManager
+import com.example.privacy.PrivacyManager
+import com.example.smart.SmartDesktopManager
 import com.example.suspend.ExactAlarmScheduler
 import com.example.suspend.SafetyBlocklist
 import com.example.suspend.ScreenStateMonitor
@@ -46,6 +49,12 @@ class FrostLauncherApp : Application() {
     val executorManager by lazy { CommandExecutorManager(this, preferencesRepository) }
     val safetyBlocklist by lazy { SafetyBlocklist(this) }
     val alarmScheduler by lazy { ExactAlarmScheduler(this) }
+    val smartDesktopManager: SmartDesktopManager by lazy {
+        SmartDesktopManager(
+            repository = launcherRepository,
+            prefsRepo = preferencesRepository
+        )
+    }
     val suspensionManager: SuspensionManager by lazy {
         SuspensionManager(
             context = this,
@@ -55,11 +64,33 @@ class FrostLauncherApp : Application() {
             safetyBlocklist = safetyBlocklist,
             alarmScheduler = alarmScheduler,
             iconCache = iconCache,
-            packageMonitorProvider = { appPackageMonitor }
+            packageMonitorProvider = { appPackageMonitor },
+            onAppLaunched = { pkg -> smartDesktopManager.recordAppLaunch(pkg) }
+        )
+    }
+    val privacyManager: PrivacyManager by lazy {
+        PrivacyManager()
+    }
+    val controlPanelManager: com.example.control.ControlPanelManager by lazy {
+        com.example.control.ControlPanelManager(
+            context = this,
+            executorManager = executorManager
         )
     }
     val screenStateMonitor: ScreenStateMonitor by lazy {
-        ScreenStateMonitor(this, suspensionManager)
+        ScreenStateMonitor(
+            context = this,
+            suspensionManager = suspensionManager,
+            onScreenOffPrivacy = { privacyManager.onScreenOff() }
+        )
+    }
+    val bootReceiverManager: BootReceiverManager by lazy {
+        BootReceiverManager(
+            context = this,
+            repository = launcherRepository,
+            executorManager = executorManager,
+            safetyBlocklist = safetyBlocklist
+        )
     }
     val appPackageMonitor: AppPackageMonitor by lazy {
         AppPackageMonitor(

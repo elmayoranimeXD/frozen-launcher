@@ -20,15 +20,15 @@
 
     <TextClock
         android:id="@+id/widgetClockDate"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
         android:ellipsize="end"
-        android:format12Hour="EEEE, d 'de' MMMM"
-        android:format24Hour="EEEE, d 'de' MMMM"
+        android:format12Hour="EEE, d MMM"
+        android:format24Hour="EEE, d MMM"
         android:maxLines="1"
         android:textSize="13sp"
-        tools:text="Viernes, 12 de diciembre" />
+        tools:text="mié, 16 dic" />
 
     <TextView
         android:id="@+id/widgetClockPhrase"

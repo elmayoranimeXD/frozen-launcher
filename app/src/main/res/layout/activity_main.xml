@@ -38,32 +38,34 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
-        <!-- Cabecera: Reloj + Acciones rápidas -->
+        <!-- Cabecera: Fila 1 (Reloj + Acciones rápidas), Fila 2 (Fecha en una línea + Chip discreto de ejecutor) -->
         <LinearLayout
             android:id="@+id/homeHeader"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="20dp"
+            android:orientation="vertical"
+            android:paddingHorizontal="18dp"
             android:paddingTop="12dp"
-            android:paddingBottom="8dp"
+            android:paddingBottom="6dp"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <TextClock
                     android:id="@+id/homeClock"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
                     android:format12Hour="h:mm"
                     android:format24Hour="HH:mm"
+                    android:maxLines="1"
                     android:shadowColor="#66000000"
                     android:shadowDx="0"
                     android:shadowDy="2"
@@ -72,58 +74,87 @@
                     android:textSize="36sp"
                     android:textStyle="bold" />
 
+                <ImageButton
+                    android:id="@+id/btnHomePrivacyMode"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_frost_pill"
+                    android:contentDescription="@string/quick_privacy_mode_toggle"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_visibility" />
+
+                <ImageButton
+                    android:id="@+id/btnHomeReorganize"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_frost_pill"
+                    android:contentDescription="@string/reorganize_all"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_auto_fix" />
+
+                <ImageButton
+                    android:id="@+id/btnHomeEmergencyUnsuspend"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_frost_pill"
+                    android:contentDescription="@string/emergency_unsuspend_all"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_frost_snowflake" />
+
+                <ImageButton
+                    android:id="@+id/btnHomeSettings"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/bg_frost_pill"
+                    android:contentDescription="@string/settings_title"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_settings" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/homeDateRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
                 <TextClock
                     android:id="@+id/homeDate"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
                     android:format12Hour="EEEE, d MMM"
                     android:format24Hour="EEEE, d MMM"
+                    android:maxLines="1"
                     android:shadowColor="#66000000"
                     android:shadowDx="0"
                     android:shadowDy="1"
                     android:shadowRadius="4"
                     android:textColor="#E6FFFFFF"
                     android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvExecutorBadge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_frost_pill"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:maxLines="1"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="3dp"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="10.5sp"
+                    android:textStyle="bold"
+                    tools:text="Root (libsu)" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvExecutorBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:textColor="?attr/colorPrimary"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                tools:text="Shizuku" />
-
-            <ImageButton
-                android:id="@+id/btnHomeReorganize"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_frost_pill"
-                android:contentDescription="@string/reorganize_all"
-                android:padding="12dp"
-                android:src="@drawable/ic_auto_fix" />
-
-            <ImageButton
-                android:id="@+id/btnHomeEmergencyUnsuspend"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/bg_frost_pill"
-                android:contentDescription="@string/emergency_unsuspend_all"
-                android:padding="12dp"
-                android:src="@drawable/ic_frost_snowflake" />
-
-            <ImageButton
-                android:id="@+id/btnHomeSettings"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_frost_pill"
-                android:contentDescription="@string/settings_title"
-                android:padding="12dp"
-                android:src="@drawable/ic_settings" />
         </LinearLayout>
 
         <!-- Barra superior de zonas de soltado al arrastrar -->
@@ -316,6 +347,11 @@
     <include
         android:id="@+id/noteEditorOverlay"
         layout="@layout/overlay_note_editor" />
+
+    <!-- Hoja flotante Blue Liquid Glass del Panel de control (v5a) -->
+    <include
+        android:id="@+id/controlPanelOverlay"
+        layout="@layout/overlay_control_panel" />
 
     <!-- Indicador de carga breve al descongelar -->
     <LinearLayout

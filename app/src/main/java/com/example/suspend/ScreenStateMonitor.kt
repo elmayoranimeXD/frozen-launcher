@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ScreenStateMonitor(
     context: Context,
-    private val suspensionManager: SuspensionManager
+    private val suspensionManager: SuspensionManager,
+    private val onScreenOffPrivacy: (() -> Unit)? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(
@@ -29,6 +30,7 @@ class ScreenStateMonitor(
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> {
+                    onScreenOffPrivacy?.invoke()
                     scope.launch {
                         suspensionManager.onScreenOff()
                     }

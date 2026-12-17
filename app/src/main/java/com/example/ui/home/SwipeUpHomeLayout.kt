@@ -36,15 +36,22 @@ class SwipeUpHomeLayout @JvmOverloads constructor(
     var foldersRecyclerView: RecyclerView? = null
     var drawerDragCallback: DrawerDragCallback? = null
     var isDragInProgressProvider: (() -> Boolean)? = null
+    var canBeginSwipeDownControlPanel: ((rawX: Float, rawY: Float) -> Boolean)? = null
+    var onSwipeDownControlPanelTriggered: (() -> Unit)? = null
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val topSystemEdgeExclusionPx = (64f * resources.displayMetrics.density)
     private val minFlingVelocityPx = (650f * resources.displayMetrics.density)
     private val hitRect = Rect()
 
     private var downX = 0f
     private var downY = 0f
+    private var downRawX = 0f
+    private var downRawY = 0f
     private var startedInsideScrollableFolders = false
+    private var canSwipeDownThisGesture = false
     private var isDraggingDrawer = false
+    private var swipeDownFiredThisGesture = false
     private var gestureBlockedByChildScroll = false
     private var velocityTracker: VelocityTracker? = null
 
@@ -60,9 +67,16 @@ class SwipeUpHomeLayout @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
+                downRawX = ev.rawX
+                downRawY = ev.rawY
                 isDraggingDrawer = false
+                swipeDownFiredThisGesture = false
                 gestureBlockedByChildScroll = false
                 startedInsideScrollableFolders = isPointOverView(foldersRecyclerView, ev.x, ev.y)
+                // Reservar el borde superior (64 dp) para la cortina de notificaciones del sistema
+                canSwipeDownThisGesture = !startedInsideScrollableFolders &&
+                    downY >= topSystemEdgeExclusionPx &&
+                    canBeginSwipeDownControlPanel?.invoke(downRawX, downRawY) == true
                 recycleVelocityTracker()
                 if (callback.canBeginDrawerDrag()) {
                     velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
@@ -71,19 +85,20 @@ class SwipeUpHomeLayout @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 if (isDraggingDrawer) return true
+                if (swipeDownFiredThisGesture) return true
                 if (gestureBlockedByChildScroll || !callback.canBeginDrawerDrag()) return false
 
                 velocityTracker?.addMovement(ev)
                 val dx = ev.x - downX
                 val dy = ev.y - downY
 
-                // Movimiento horizontal dominante -> no es gesto de cajón
+                // Movimiento horizontal dominante -> no es gesto vertical
                 if (abs(dx) > touchSlop && abs(dx) >= abs(dy)) {
                     gestureBlockedByChildScroll = true
                     return false
                 }
 
-                // Deslizamiento hacia arriba (dy negativo) mayor que touchSlop
+                // Deslizamiento hacia arriba (dy negativo) mayor que touchSlop -> cajón de apps
                 if (dy < -touchSlop && abs(dy) > abs(dx) * 1.2f) {
                     val rv = foldersRecyclerView
                     if (startedInsideScrollableFolders && rv != null && rv.canScrollVertically(1)) {
@@ -98,6 +113,18 @@ class SwipeUpHomeLayout @JvmOverloads constructor(
                     return true
                 }
 
+                // Deslizamiento hacia abajo en zona vacía del escritorio -> hoja flotante Panel de control
+                if (canSwipeDownThisGesture &&
+                    dy > touchSlop * 1.5f &&
+                    abs(dy) > abs(dx) * 1.3f
+                ) {
+                    swipeDownFiredThisGesture = true
+                    canSwipeDownThisGesture = false
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    onSwipeDownControlPanelTriggered?.invoke()
+                    return true
+                }
+
                 // Deslizamiento hacia abajo dentro de carpetas -> ceder al RecyclerView
                 if (dy > touchSlop && startedInsideScrollableFolders) {
                     gestureBlockedByChildScroll = true
@@ -108,6 +135,8 @@ class SwipeUpHomeLayout @JvmOverloads constructor(
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 recycleVelocityTracker()
                 isDraggingDrawer = false
+                swipeDownFiredThisGesture = false
+                canSwipeDownThisGesture = false
                 gestureBlockedByChildScroll = false
             }
         }

@@ -44,8 +44,18 @@ class PreferencesRepository(private val context: Context) {
         val DEFAULT_FOLDER_SPAN_Y = intPreferencesKey("default_folder_span_y")
         val FOLDER_TITLE_TEXT_SCALE = floatPreferencesKey("folder_title_text_scale")
         val ALLOW_WIDGET_OVERLAP = booleanPreferencesKey("allow_widget_overlap")
+        val WALLPAPER_SCRIM_INTENSITY = floatPreferencesKey("wallpaper_scrim_intensity")
         val DAILY_FREED_RAM_DATE = stringPreferencesKey("daily_freed_ram_date")
         val DAILY_FREED_RAM_KB = longPreferencesKey("daily_freed_ram_kb")
+        val SMART_DESKTOP_ENABLED = booleanPreferencesKey("smart_desktop_enabled")
+        val UNLOCK_TIMEOUT_OPTION = stringPreferencesKey("privacy_unlock_timeout")
+        val PRIVATE_SPACE_GESTURE = stringPreferencesKey("privacy_drawer_gesture")
+        val CONTROL_PANEL_GESTURE = stringPreferencesKey("control_panel_gesture")
+        val HIDE_APP_LABELS_ENABLED = booleanPreferencesKey("privacy_hide_labels_enabled")
+        val HIDE_LABELS_DESKTOP = booleanPreferencesKey("privacy_hide_labels_desktop")
+        val HIDE_LABELS_DRAWER = booleanPreferencesKey("privacy_hide_labels_drawer")
+        val HIDE_LABELS_FOLDERS = booleanPreferencesKey("privacy_hide_labels_folders")
+        val QUICK_PRIVACY_MODE = booleanPreferencesKey("privacy_quick_mode")
     }
 
     val preferencesFlow: Flow<FrostPreferences> = context.frostDataStore.data
@@ -79,8 +89,19 @@ class PreferencesRepository(private val context: Context) {
             defaultFolderSpanY = safeSpanY,
             folderTitleTextScale = (prefs[Keys.FOLDER_TITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.75f, 1.50f),
             allowWidgetOverlap = prefs[Keys.ALLOW_WIDGET_OVERLAP] ?: false,
+            wallpaperScrimIntensity = (prefs[Keys.WALLPAPER_SCRIM_INTENSITY]
+                ?: FrostPreferences.DEFAULT_WALLPAPER_SCRIM_INTENSITY).coerceIn(0f, 1f),
             dailyFreedRamDate = prefs[Keys.DAILY_FREED_RAM_DATE].orEmpty(),
-            dailyFreedRamKb = (prefs[Keys.DAILY_FREED_RAM_KB] ?: 0L).coerceAtLeast(0L)
+            dailyFreedRamKb = (prefs[Keys.DAILY_FREED_RAM_KB] ?: 0L).coerceAtLeast(0L),
+            smartDesktopEnabled = prefs[Keys.SMART_DESKTOP_ENABLED] ?: true,
+            unlockTimeoutOption = UnlockTimeoutOption.fromKey(prefs[Keys.UNLOCK_TIMEOUT_OPTION]),
+            privateSpaceGesture = PrivateSpaceGesture.fromKey(prefs[Keys.PRIVATE_SPACE_GESTURE]),
+            controlPanelGesture = ControlPanelGesture.fromKey(prefs[Keys.CONTROL_PANEL_GESTURE]),
+            hideAppLabelsEnabled = prefs[Keys.HIDE_APP_LABELS_ENABLED] ?: false,
+            hideLabelsDesktop = prefs[Keys.HIDE_LABELS_DESKTOP] ?: true,
+            hideLabelsDrawer = prefs[Keys.HIDE_LABELS_DRAWER] ?: true,
+            hideLabelsFolders = prefs[Keys.HIDE_LABELS_FOLDERS] ?: true,
+            quickPrivacyMode = prefs[Keys.QUICK_PRIVACY_MODE] ?: false
         )
     }
 
@@ -129,6 +150,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setAllowWidgetOverlap(allowed: Boolean) {
         context.frostDataStore.edit {
             it[Keys.ALLOW_WIDGET_OVERLAP] = allowed
+        }
+    }
+
+    suspend fun setWallpaperScrimIntensity(intensity: Float) {
+        context.frostDataStore.edit {
+            it[Keys.WALLPAPER_SCRIM_INTENSITY] = intensity.coerceIn(0f, 1f)
         }
     }
 
@@ -232,6 +259,50 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.DAILY_FREED_RAM_DATE] = todayDateKey
                 prefs[Keys.DAILY_FREED_RAM_KB] = 0L
             }
+        }
+    }
+
+    suspend fun setSmartDesktopEnabled(enabled: Boolean) {
+        context.frostDataStore.edit {
+            it[Keys.SMART_DESKTOP_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setUnlockTimeoutOption(option: UnlockTimeoutOption) {
+        context.frostDataStore.edit {
+            it[Keys.UNLOCK_TIMEOUT_OPTION] = option.key
+        }
+    }
+
+    suspend fun setPrivateSpaceGesture(gesture: PrivateSpaceGesture) {
+        context.frostDataStore.edit {
+            it[Keys.PRIVATE_SPACE_GESTURE] = gesture.key
+        }
+    }
+
+    suspend fun setControlPanelGesture(gesture: ControlPanelGesture) {
+        context.frostDataStore.edit {
+            it[Keys.CONTROL_PANEL_GESTURE] = gesture.key
+        }
+    }
+
+    suspend fun setHideAppLabelsEnabled(enabled: Boolean) {
+        context.frostDataStore.edit {
+            it[Keys.HIDE_APP_LABELS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setHideLabelsScope(desktop: Boolean, drawer: Boolean, folders: Boolean) {
+        context.frostDataStore.edit {
+            it[Keys.HIDE_LABELS_DESKTOP] = desktop
+            it[Keys.HIDE_LABELS_DRAWER] = drawer
+            it[Keys.HIDE_LABELS_FOLDERS] = folders
+        }
+    }
+
+    suspend fun setQuickPrivacyMode(active: Boolean) {
+        context.frostDataStore.edit {
+            it[Keys.QUICK_PRIVACY_MODE] = active
         }
     }
 }

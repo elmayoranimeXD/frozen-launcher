@@ -152,6 +152,48 @@ class DesktopPagerView @JvmOverloads constructor(
         }
     }
 
+    fun updateSmartDesktop(
+        snapshot: com.example.smart.SmartDesktopSnapshot,
+        iconCache: AppIconCache?,
+        appsByPkg: Map<String, AppEntryEntity>
+    ) {
+        for (i in 0 until activePages.size()) {
+            activePages.valueAt(i).updateSmartDesktop(snapshot, iconCache, appsByPkg)
+        }
+    }
+
+    fun updatePrivateSpaceCount(hiddenCount: Int) {
+        for (i in 0 until activePages.size()) {
+            activePages.valueAt(i).updatePrivateSpaceCount(hiddenCount)
+        }
+    }
+
+    fun updateControlPanelState(state: com.example.control.ControlPanelState) {
+        for (i in 0 until activePages.size()) {
+            activePages.valueAt(i).updateControlPanelState(state)
+        }
+    }
+
+    fun hasVisibleControlPanelWidgetOnCurrentPage(): Boolean {
+        return currentVisiblePageView()?.hasVisibleControlPanelWidget() == true
+    }
+
+    fun isScreenPointOnEmptyDesktopSpace(rawX: Float, rawY: Float): Boolean {
+        val page = currentVisiblePageView() ?: return false
+        val loc = IntArray(2)
+        page.getLocationOnScreen(loc)
+        val localX = rawX - loc[0]
+        val localY = rawY - loc[1]
+        if (localX < 0f || localY < 0f || localX > page.width || localY > page.height) {
+            return false
+        }
+        return page.isLocalPointOnEmptyCell(localX, localY)
+    }
+
+    fun hasVisibleSmartWidgetOnCurrentPage(): Boolean {
+        return currentVisiblePageView()?.hasVisibleSmartWidget() == true
+    }
+
     fun setActiveResizeWidgetId(widgetId: String?) {
         for (i in 0 until activePages.size()) {
             activePages.valueAt(i).setActiveResizeWidgetId(widgetId)

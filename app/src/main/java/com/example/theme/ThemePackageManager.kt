@@ -3,10 +3,12 @@ package com.example.theme
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
+import android.view.WindowManager
 import com.example.crash.CrashReporter
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -20,6 +22,8 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class StagedThemePreview(
     val stagingDir: File,
@@ -41,11 +45,13 @@ object ThemePackageManager {
     const val MAX_THEME_JSON_BYTES = 128 * 1024 // 128 KB
     const val MAX_IMAGE_FILE_BYTES = 20L * 1024L * 1024L // 20 MB archivo imagen origen
     const val MAX_FONT_FILE_BYTES = 2L * 1024L * 1024L // 2 MB fuente ttf/otf
-    const val MAX_DECODED_BG_MEMORY_BYTES = 4L * 1024L * 1024L // 4 MB presupuesto RAM
-    const val MAX_BG_DIMENSION_PX = 1280
+    const val MAX_DECODED_BG_MEMORY_BYTES = 16L * 1024L * 1024L // 16 MB presupuesto RAM (1 imagen ARGB_8888 de pantalla)
+    const val MAX_BG_DIMENSION_PX = 2880
+    const val MIN_TARGET_BG_DIMENSION_PX = 480
+    const val BG_TARGET_MARGIN_RATIO = 1.10f
     const val MAX_IMAGE_SOURCE_DIM_PX = 16384
     const val MAX_IMAGE_SOURCE_MEGAPIXELS = 120_000_000L // 120 MP
-    const val DAILY_BG_WEBP_QUALITY = 85
+    const val DAILY_BG_WEBP_QUALITY = 92
     const val OPTIMIZED_BG_FILENAME = "background.webp"
 
     private val ALLOWED_EXTENSIONS = setOf("json", "webp", "png", "jpg", "jpeg", "ttf", "otf")
@@ -425,11 +431,13 @@ object ThemePackageManager {
                             )
                         }
                     }.onSuccess {
-                        onProgress?.invoke("Optimizando fondo a WebP (máx. $MAX_BG_DIMENSION_PX px)…")
+                        onProgress?.invoke("Optimizando fondo WebP a resolución de pantalla…")
                         val decoded = optimizeAndSaveBackgroundWebp(
                             sourceFile = bgFile,
                             stagingRoot = stagingRoot,
-                            deleteSourceIfDifferent = true
+                            deleteSourceIfDifferent = true,
+                            context = context,
+                            preferHardwareResult = true
                         )
                         if (decoded == null) {
                             extraIssues.add(
@@ -861,11 +869,13 @@ object ThemePackageManager {
             return Result.failure(boundsCheck.exceptionOrNull()!!)
         }
 
-        onProgress?.invoke("Optimizando fondo a WebP (máx. $MAX_BG_DIMENSION_PX px)…")
+        onProgress?.invoke("Optimizando fondo WebP a resolución de pantalla…")
         val decoded = optimizeAndSaveBackgroundWebp(
             sourceFile = rawTempFile,
             stagingRoot = stagingRoot,
-            deleteSourceIfDifferent = true
+            deleteSourceIfDifferent = true,
+            context = context,
+            preferHardwareResult = true
         )
         if (decoded == null) {
             rawTempFile.delete()
@@ -965,19 +975,80 @@ object ThemePackageManager {
     }
 
     /**
-     * Decodifica reducida en memoria (sin cargar la imagen original completa) y guarda una copia
-     * optimizada diaria en `background.webp` (lado mayor <= 1280 px, calidad 85).
+     * Calcula el lado objetivo de decodificación a partir del lado largo real de la pantalla del dispositivo
+     * más un pequeño margen (~10%), sin superar el techo máximo del sistema.
+     */
+    fun resolveTargetBackgroundMaxSidePx(context: Context?): Int {
+        if (context == null) return MAX_BG_DIMENSION_PX
+        var maxDim = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                val wm = context.getSystemService(WindowManager::class.java)
+                val bounds = wm?.maximumWindowMetrics?.bounds
+                if (bounds != null) {
+                    maxDim = maxOf(bounds.width(), bounds.height())
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        val dm = context.resources.displayMetrics
+        maxDim = maxOf(maxDim, dm.widthPixels, dm.heightPixels)
+        if (maxDim <= 0) return MAX_BG_DIMENSION_PX
+        val withMargin = (maxDim * BG_TARGET_MARGIN_RATIO).roundToInt()
+        return withMargin.coerceIn(MIN_TARGET_BG_DIMENSION_PX, MAX_BG_DIMENSION_PX)
+    }
+
+    /**
+     * Calcula dimensiones objetivo respetando la relación de aspecto, el límite de lado largo,
+     * el presupuesto de RAM en ARGB_8888 (4 bytes/px) y nunca ampliando por encima del origen.
+     */
+    fun computeTargetBackgroundSize(
+        srcW: Int,
+        srcH: Int,
+        maxSidePx: Int,
+        maxMemoryBytes: Long = MAX_DECODED_BG_MEMORY_BYTES
+    ): Pair<Int, Int> {
+        if (srcW <= 0 || srcH <= 0) return 1 to 1
+        val longEdge = maxOf(srcW, srcH).toDouble()
+        val capSide = maxSidePx.coerceAtLeast(64).toDouble()
+        val sideScale = (capSide / longEdge).coerceAtMost(1.0)
+        val rawBytes = srcW.toDouble() * srcH.toDouble() * 4.0
+        val ramScale = if (rawBytes > maxMemoryBytes.toDouble()) {
+            sqrt(maxMemoryBytes.toDouble() / rawBytes)
+        } else {
+            1.0
+        }
+        val finalScale = minOf(1.0, sideScale, ramScale)
+        val targetW = (srcW * finalScale).roundToInt().coerceIn(1, srcW)
+        val targetH = (srcH * finalScale).roundToInt().coerceIn(1, srcH)
+        return if (targetW.toLong() * targetH.toLong() * 4L > maxMemoryBytes) {
+            val adj = sqrt(maxMemoryBytes.toDouble() / (targetW.toDouble() * targetH.toDouble() * 4.0))
+            (targetW * adj).toInt().coerceIn(1, targetW) to (targetH * adj).toInt().coerceIn(1, targetH)
+        } else {
+            targetW to targetH
+        }
+    }
+
+    /**
+     * Decodifica en ARGB_8888 al tamaño de pantalla (con margen y sin ampliar por encima del origen),
+     * guarda una copia diaria en `background.webp` (calidad 92), analiza luminancia en copia minúscula
+     * y devuelve un único Bitmap listo para mostrar (preferentemente Bitmap.Config.HARDWARE).
      */
     fun optimizeAndSaveBackgroundWebp(
         sourceFile: File,
         stagingRoot: File,
-        deleteSourceIfDifferent: Boolean = true
+        deleteSourceIfDifferent: Boolean = true,
+        context: Context? = null,
+        preferHardwareResult: Boolean = true
     ): Bitmap? {
-        val sampled = decodeSampledBackground(
+        val targetMaxSide = resolveTargetBackgroundMaxSidePx(context)
+        val softwareDecoded = decodeSampledBackground(
             file = sourceFile,
-            maxWidth = MAX_BG_DIMENSION_PX,
-            maxHeight = MAX_BG_DIMENSION_PX,
-            maxMemoryBytes = MAX_DECODED_BG_MEMORY_BYTES
+            maxWidth = targetMaxSide,
+            maxHeight = targetMaxSide,
+            maxMemoryBytes = MAX_DECODED_BG_MEMORY_BYTES,
+            context = context,
+            preferHardware = false
         ) ?: return null
 
         val outFile = File(stagingRoot, OPTIMIZED_BG_FILENAME)
@@ -990,12 +1061,14 @@ object ThemePackageManager {
                 Bitmap.CompressFormat.WEBP
             }
             val written = FileOutputStream(tempOut).use { fos ->
-                sampled.compress(format, DAILY_BG_WEBP_QUALITY, fos)
+                softwareDecoded.compress(format, DAILY_BG_WEBP_QUALITY, fos)
             }
             if (!written || !tempOut.exists() || tempOut.length() <= 0L) {
                 tempOut.delete()
-                return if (sourceFile.canonicalPath == outFile.canonicalPath) sampled else {
-                    sampled.recycle()
+                return if (sourceFile.canonicalPath == outFile.canonicalPath) {
+                    if (preferHardwareResult) promoteToHardwareAndRecycleSource(softwareDecoded) else softwareDecoded
+                } else {
+                    softwareDecoded.recycle()
                     null
                 }
             }
@@ -1009,15 +1082,19 @@ object ThemePackageManager {
             if (deleteSourceIfDifferent && sourceFile.canonicalPath != outFile.canonicalPath) {
                 sourceFile.delete()
             }
-            val bands = LuminanceAnalyzer.analyzeBitmap(sampled)
+            val bands = LuminanceAnalyzer.analyzeBitmap(softwareDecoded)
             LuminanceAnalyzer.save(stagingRoot, bands)
-            sampled
+            if (preferHardwareResult) {
+                promoteToHardwareAndRecycleSource(softwareDecoded)
+            } else {
+                softwareDecoded
+            }
         } catch (_: Throwable) {
             tempOut.delete()
             if (sourceFile.canonicalPath == outFile.canonicalPath) {
-                sampled
+                if (preferHardwareResult) promoteToHardwareAndRecycleSource(softwareDecoded) else softwareDecoded
             } else {
-                sampled.recycle()
+                softwareDecoded.recycle()
                 null
             }
         }
@@ -1039,7 +1116,9 @@ object ThemePackageManager {
         file: File,
         maxWidth: Int = MAX_BG_DIMENSION_PX,
         maxHeight: Int = MAX_BG_DIMENSION_PX,
-        maxMemoryBytes: Long = MAX_DECODED_BG_MEMORY_BYTES
+        maxMemoryBytes: Long = MAX_DECODED_BG_MEMORY_BYTES,
+        context: Context? = null,
+        preferHardware: Boolean = true
     ): Bitmap? {
         if (!file.exists() || file.length() <= 0L || file.length() > MAX_IMAGE_FILE_BYTES) {
             return null
@@ -1059,29 +1138,94 @@ object ThemePackageManager {
                 return null
             }
 
-            var sampleSize = 1
-            while ((srcW / sampleSize) > maxWidth || (srcH / sampleSize) > maxHeight) {
-                sampleSize *= 2
+            val effMaxSide = if (context != null && maxWidth == MAX_BG_DIMENSION_PX && maxHeight == MAX_BG_DIMENSION_PX) {
+                resolveTargetBackgroundMaxSidePx(context)
+            } else {
+                minOf(maxWidth, maxHeight).coerceAtLeast(64)
+            }
+            val (targetW, targetH) = computeTargetBackgroundSize(srcW, srcH, effMaxSide, maxMemoryBytes)
+
+            // 1. Ruta moderna (API 28+): ImageDecoder con tamaño objetivo exacto y ARGB_8888 / HARDWARE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val decodedByImageDecoder = try {
+                    val source = ImageDecoder.createSource(file)
+                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                        decoder.setTargetSize(targetW, targetH)
+                        decoder.isMutableRequired = false
+                        decoder.allocator = if (preferHardware) {
+                            ImageDecoder.ALLOCATOR_HARDWARE
+                        } else {
+                            ImageDecoder.ALLOCATOR_SOFTWARE
+                        }
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+                if (decodedByImageDecoder != null &&
+                    !decodedByImageDecoder.isRecycled &&
+                    decodedByImageDecoder.width > 0 &&
+                    decodedByImageDecoder.height > 0
+                ) {
+                    val dw = decodedByImageDecoder.width
+                    val dh = decodedByImageDecoder.height
+                    if (dw <= targetW + 2 && dh <= targetH + 2 && dw <= srcW && dh <= srcH) {
+                        return if (!preferHardware && decodedByImageDecoder.config == Bitmap.Config.HARDWARE) {
+                            val swCopy = decodedByImageDecoder.copy(Bitmap.Config.ARGB_8888, false)
+                            if (swCopy != null) {
+                                decodedByImageDecoder.recycle()
+                                swCopy
+                            } else {
+                                decodedByImageDecoder.recycle()
+                                null
+                            }
+                        } else {
+                            decodedByImageDecoder
+                        }
+                    } else {
+                        // Si un shadow/decoder devolvió dimensiones mayores al objetivo, reducimos con filtro y reciclamos
+                        val isHw = decodedByImageDecoder.config == Bitmap.Config.HARDWARE
+                        if (!isHw) {
+                            val clampedW = minOf(dw, targetW, srcW).coerceAtLeast(1)
+                            val clampedH = minOf(dh, targetH, srcH).coerceAtLeast(1)
+                            val scaled = Bitmap.createScaledBitmap(decodedByImageDecoder, clampedW, clampedH, true)
+                            if (scaled !== decodedByImageDecoder) {
+                                decodedByImageDecoder.recycle()
+                            }
+                            return if (preferHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                promoteToHardwareAndRecycleSource(scaled)
+                            } else {
+                                scaled
+                            }
+                        } else {
+                            decodedByImageDecoder.recycle()
+                        }
+                    }
+                }
             }
 
-            // Presupuesto estricto de RAM (RGB_565 = 2 bytes/px)
-            while ((srcW / sampleSize).toLong() * (srcH / sampleSize).toLong() * 2L > maxMemoryBytes) {
+            // 2. Ruta compatible / respaldo BitmapFactory en ARGB_8888 + escala exacta con filtro bilineal
+            var sampleSize = 1
+            while ((srcW / (sampleSize * 2)) >= targetW &&
+                (srcH / (sampleSize * 2)) >= targetH
+            ) {
+                sampleSize *= 2
+            }
+            while ((srcW / sampleSize).toLong() * (srcH / sampleSize).toLong() * 4L > maxMemoryBytes) {
                 sampleSize *= 2
             }
 
             val decodeOpts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = Bitmap.Config.ARGB_8888
                 inMutable = false
             }
             val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
             val dw = decoded.width
             val dh = decoded.height
-            if (dw > maxWidth || dh > maxHeight) {
-                val ratio = minOf(maxWidth.toFloat() / dw.toFloat(), maxHeight.toFloat() / dh.toFloat())
-                val targetW = (dw * ratio).toInt().coerceAtLeast(1)
-                val targetH = (dh * ratio).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+            val exactBitmap = if (dw > targetW || dh > targetH) {
+                val clampedW = minOf(dw, targetW, srcW).coerceAtLeast(1)
+                val clampedH = minOf(dh, targetH, srcH).coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, clampedW, clampedH, true)
                 if (scaled !== decoded) {
                     decoded.recycle()
                 }
@@ -1089,10 +1233,34 @@ object ThemePackageManager {
             } else {
                 decoded
             }
+            if (preferHardware && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                promoteToHardwareAndRecycleSource(exactBitmap)
+            } else {
+                exactBitmap
+            }
         } catch (_: OutOfMemoryError) {
             null
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun promoteToHardwareAndRecycleSource(source: Bitmap): Bitmap {
+        if (source.isRecycled || source.config == Bitmap.Config.HARDWARE ||
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+        ) {
+            return source
+        }
+        return try {
+            val hw = source.copy(Bitmap.Config.HARDWARE, false)
+            if (hw != null && hw !== source) {
+                source.recycle()
+                hw
+            } else {
+                source
+            }
+        } catch (_: Throwable) {
+            source
         }
     }
 

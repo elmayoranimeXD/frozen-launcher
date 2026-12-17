@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 import android.os.SystemClock
 
@@ -113,6 +114,8 @@ class ThemeManager(
     private var cachedLuminanceThemeId: String? = null
     private var cachedBandLuminance: BackgroundBandLuminance? = null
     private var latestSystemNightMode: Boolean = isSystemNightActive()
+    @Volatile
+    private var latestScrimIntensity: Float = FrostPreferences.DEFAULT_WALLPAPER_SCRIM_INTENSITY
 
     @Volatile
     private var applicationGeneration: Long = 0L
@@ -432,6 +435,7 @@ class ThemeManager(
             performanceProfileOverride = spec.animations.profile,
             blurEnabledOverride = spec.blur.enabled,
             textScaleOverride = spec.typography.textScale,
+            scrimIntensityOverride = latestScrimIntensity,
             customBandLuminance = previewBands
         )
     }
@@ -502,7 +506,7 @@ class ThemeManager(
             loaded
         }
 
-        // Cargar/liberar fondo de pantalla opcional respetando presupuesto de RAM
+        // Cargar/liberar fondo de pantalla opcional respetando presupuesto de RAM (máx. 1 copia en RAM)
         val bgPath = if (!spec.background.imageFile.isNullOrBlank() && activeEntry.installDir != null) {
             File(activeEntry.installDir, spec.background.imageFile).absolutePath
         } else {
@@ -519,9 +523,16 @@ class ThemeManager(
         } else {
             val needBgDecode = cachedBackgroundThemeId != spec.id || _activeBackgroundBitmap.value == null
             if (needBgDecode) {
+                if (cachedBackgroundThemeId != spec.id && _activeBackgroundBitmap.value != null) {
+                    _activeBackgroundBitmap.value = null
+                }
                 val bgFile = File(bgPath)
                 val decoded = withContext(Dispatchers.IO) {
-                    ThemePackageManager.decodeSampledBackground(bgFile)
+                    ThemePackageManager.decodeSampledBackground(
+                        file = bgFile,
+                        context = appContext,
+                        preferHardware = true
+                    )
                 }
                 cachedBackgroundThemeId = spec.id
                 _activeBackgroundBitmap.value = decoded
@@ -545,6 +556,7 @@ class ThemeManager(
             }
         }
 
+        latestScrimIntensity = prefs.wallpaperScrimIntensity.coerceIn(0f, 1f)
         val resolved = resolveSpecToTheme(
             spec = spec,
             typeface = typeface,
@@ -553,6 +565,7 @@ class ThemeManager(
             performanceProfileOverride = prefs.performanceProfile,
             blurEnabledOverride = prefs.blurEnabled,
             textScaleOverride = prefs.desktopTextScale,
+            scrimIntensityOverride = latestScrimIntensity,
             customBandLuminance = customBands
         )
         _resolvedTheme.value = resolved
@@ -566,6 +579,7 @@ class ThemeManager(
         performanceProfileOverride: PerformanceProfile,
         blurEnabledOverride: Boolean,
         textScaleOverride: Float,
+        scrimIntensityOverride: Float = FrostPreferences.DEFAULT_WALLPAPER_SCRIM_INTENSITY,
         customBandLuminance: BackgroundBandLuminance? = null
     ): ResolvedFrostTheme {
         val isDark = when (themeModeOverride) {
@@ -639,12 +653,19 @@ class ThemeManager(
                 (185 + glowStrength * 55f).toInt().coerceIn(140, 248)
             )
         }
+        val scrimIntensity = scrimIntensityOverride.coerceIn(0f, 1f)
         val homeScrimColor = when (val scrimSrc = spec.colors.scrim) {
-            is ThemeColorSource.Fixed -> ColorUtils.setAlphaComponent(
-                scrimSrc.argb,
-                Color.alpha(scrimSrc.argb).coerceIn(24, 140)
-            )
-            ThemeColorSource.Wallpaper -> if (isDark) 0x3608121B else 0x280A1520
+            is ThemeColorSource.Fixed -> {
+                val baseAlpha = Color.alpha(scrimSrc.argb).coerceIn(0, 140)
+                val scaledAlpha = (baseAlpha * scrimIntensity).roundToInt().coerceIn(0, 140)
+                ColorUtils.setAlphaComponent(scrimSrc.argb, scaledAlpha)
+            }
+            ThemeColorSource.Wallpaper -> {
+                val baseRgb = if (isDark) 0x08121B else 0x0A1520
+                val maxAlpha = if (isDark) 54 else 40
+                val scaledAlpha = (maxAlpha * scrimIntensity).roundToInt().coerceIn(0, 140)
+                ColorUtils.setAlphaComponent(baseRgb, scaledAlpha)
+            }
         }
         val appBarTintColor: Int? = when (val appBarSrc = spec.colors.appBarTint) {
             null -> null

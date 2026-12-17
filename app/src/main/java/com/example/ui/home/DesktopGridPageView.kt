@@ -14,6 +14,7 @@ import androidx.core.graphics.ColorUtils
 import com.example.cache.AppIconCache
 import com.example.data.db.AppEntryEntity
 import com.example.monitor.SystemTelemetrySnapshot
+import com.example.smart.SmartDesktopSnapshot
 import com.example.theme.ResolvedFrostTheme
 import kotlin.math.hypot
 
@@ -41,6 +42,7 @@ class DesktopGridPageView @JvmOverloads constructor(
         private set
     var pageIndex: Int = 0
     var onEmptySpaceLongPress: ((pageIndex: Int, col: Int, row: Int) -> Unit)? = null
+    var onEmptySpaceDoubleTap: (() -> Unit)? = null
 
     private var highlightedCol: Int = -1
     private var highlightedRow: Int = -1
@@ -51,12 +53,16 @@ class DesktopGridPageView @JvmOverloads constructor(
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
+    private val doubleTapTimeoutMs = ViewConfiguration.getDoubleTapTimeout().toLong().coerceIn(220L, 380L)
     private val longPressHandler = Handler(Looper.getMainLooper())
     private var emptyDownX = 0f
     private var emptyDownY = 0f
     private var pendingEmptyCol = -1
     private var pendingEmptyRow = -1
     private var emptyLongPressFired = false
+    private var lastEmptyTapMs = 0L
+    private var lastEmptyTapX = 0f
+    private var lastEmptyTapY = 0f
     private val emptyLongPressRunnable = Runnable {
         if (pendingEmptyCol >= 0 && pendingEmptyRow >= 0 && isAttachedToWindow) {
             emptyLongPressFired = true
@@ -177,6 +183,11 @@ class DesktopGridPageView @JvmOverloads constructor(
     fun hasItemAtCell(col: Int, row: Int): Boolean =
         tileViewAtCell(col, row) != null || widgetViewAtCell(col, row) != null
 
+    fun isLocalPointOnEmptyCell(x: Float, y: Float): Boolean {
+        val cell = cellAtLocalPoint(x, y) ?: return false
+        return !hasItemAtCell(cell.first, cell.second)
+    }
+
     fun findTileViewById(itemId: String): DesktopTileView? {
         for (i in 0 until childCount) {
             val child = getChildAt(i) as? DesktopTileView ?: continue
@@ -198,6 +209,53 @@ class DesktopGridPageView @JvmOverloads constructor(
             val child = getChildAt(i) as? DesktopWidgetView ?: continue
             child.updateTelemetry(snapshot)
         }
+    }
+
+    fun updateSmartDesktop(
+        snapshot: SmartDesktopSnapshot,
+        iconCache: AppIconCache?,
+        appsByPkg: Map<String, AppEntryEntity>
+    ) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) as? DesktopWidgetView ?: continue
+            if (child.boundTile?.widgetType?.isSmartWidget == true) {
+                child.updateSmartDesktop(snapshot, iconCache, appsByPkg)
+            }
+        }
+    }
+
+    fun updatePrivateSpaceCount(hiddenCount: Int) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) as? DesktopWidgetView ?: continue
+            if (child.boundTile?.widgetType == DesktopWidgetType.PRIVATE_SPACE) {
+                child.updatePrivateSpaceCount(hiddenCount)
+            }
+        }
+    }
+
+    fun updateControlPanelState(state: com.example.control.ControlPanelState) {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) as? DesktopWidgetView ?: continue
+            if (child.boundTile?.widgetType == DesktopWidgetType.CONTROL_PANEL) {
+                child.updateControlPanelState(state)
+            }
+        }
+    }
+
+    fun hasVisibleControlPanelWidget(): Boolean {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) as? DesktopWidgetView ?: continue
+            if (child.boundTile?.widgetType == DesktopWidgetType.CONTROL_PANEL) return true
+        }
+        return false
+    }
+
+    fun hasVisibleSmartWidget(): Boolean {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) as? DesktopWidgetView ?: continue
+            if (child.boundTile?.widgetType?.isSmartWidget == true) return true
+        }
+        return false
     }
 
     fun setActiveResizeWidgetId(widgetId: String?) {
@@ -230,9 +288,14 @@ class DesktopGridPageView @JvmOverloads constructor(
                 }
                 is DesktopWidgetView -> {
                     val tile = view.boundTile ?: continue
-                    if (tile.widgetType == DesktopWidgetType.APP_BAR &&
-                        tile.config.appBarPackages.any { readyPackages.contains(it) }
-                    ) {
+                    val touches = when {
+                        tile.widgetType == DesktopWidgetType.APP_BAR ->
+                            tile.config.appBarPackages.any { readyPackages.contains(it) }
+                        tile.widgetType.isSmartWidget ->
+                            view.displayedSmartOrBarPackages().any { readyPackages.contains(it) }
+                        else -> false
+                    }
+                    if (touches) {
                         view.refreshAppBarIcons(iconCache, appsByPkg)
                     }
                 }
@@ -265,10 +328,23 @@ class DesktopGridPageView @JvmOverloads constructor(
                 return !emptyLongPressFired && pendingEmptyCol >= 0
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val wasPendingEmptyTap = !emptyLongPressFired && pendingEmptyCol >= 0
                 val handled = emptyLongPressFired || pendingEmptyCol >= 0
                 cancelEmptyLongPress()
-                if (event.actionMasked == MotionEvent.ACTION_UP && listener != null) {
-                    // consumimos solo si ya atendimos la pulsación larga o el DOWN vacío
+                if (event.actionMasked == MotionEvent.ACTION_UP && wasPendingEmptyTap) {
+                    val doubleTapCb = onEmptySpaceDoubleTap
+                    if (doubleTapCb != null) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val dist = hypot((event.x - lastEmptyTapX).toDouble(), (event.y - lastEmptyTapY).toDouble())
+                        if (now - lastEmptyTapMs in 40L..doubleTapTimeoutMs && dist <= touchSlop * 2.6f) {
+                            lastEmptyTapMs = 0L
+                            doubleTapCb.invoke()
+                        } else {
+                            lastEmptyTapMs = now
+                            lastEmptyTapX = event.x
+                            lastEmptyTapY = event.y
+                        }
+                    }
                 }
                 return handled
             }

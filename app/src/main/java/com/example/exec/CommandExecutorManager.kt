@@ -58,8 +58,16 @@ class CommandExecutorManager(
     }
 
     @Volatile
-    var hasPrivilegedExecutor: Boolean = false
-        private set
+    private var lastDetectedPrivileged: Boolean = false
+
+    val hasPrivilegedExecutor: Boolean
+        get() {
+            val override = overrideExecutorForTest
+            if (override != null) {
+                return override.id == "root" || override.id == "shizuku"
+            }
+            return lastDetectedPrivileged
+        }
 
     suspend fun getStatus(): ExecutorStatus {
         val prefs = prefsRepo.getSnapshot()
@@ -87,7 +95,7 @@ class CommandExecutorManager(
                 "El motor de suspensión está desactivado (modo Ninguno)."
             )
         }
-        hasPrivilegedExecutor = selected.id == "root" || selected.id == "shizuku"
+        lastDetectedPrivileged = selected.id == "root" || selected.id == "shizuku"
 
         return ExecutorStatus(
             activeExecutor = selected,
